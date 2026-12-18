@@ -22,7 +22,7 @@ const { VeoGaProvider } = require('./veo-ga');
 const { RunwayProvider } = require('./runway');
 const { KlingProvider } = require('./kling');
 const { LumaProvider } = require('./luma');
-const { RapidApiProvider } = require('./rapidapi');
+const { RapidApiRunwayProvider } = require('./rapidapi-runway');
 const { ProviderError } = require('./base');
 
 const CLASSES = {
@@ -31,7 +31,7 @@ const CLASSES = {
   runway: RunwayProvider,
   kling: KlingProvider,
   luma: LumaProvider,
-    'rapidapi-runway': RapidApiProvider,
+  'rapidapi-runway': RapidApiRunwayProvider,
 };
 
 /** Approximate PKR/USD rate used in estimates — labelled approximate everywhere. */
@@ -136,24 +136,23 @@ const CAPABILITIES = {
       'Credit-based, pay-as-you-go. No verified per-second USD rate in this repo — verify on the pricing page.',
     ratePerSecond: null,
   },
-};
-
-CAPABILITIES['rapidapi-runway'] = {
-  name: 'rapidapi-runway',
-  label: 'Runway via RapidAPI',
-  model: 'gen3 (RapidAPI RunwayML)',
-  maxClipSeconds: 10,
-  supportsReferenceImage: true,
-  referenceImageNote: 'Reference image must be a PUBLIC image URL - a local file is not accepted by RapidAPI.',
-  supportsAudio: false,
-  native4K: false,
-  qualityNote: 'Generates up to 1344x768 via RapidAPI; 1080p/4K are FFmpeg upscales (labelled as upscaled).',
-  envKey: 'RAPIDAPI_KEY',
-  signupUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml',
-  pricingUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml/pricing',
-  docsUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml',
-  costNote: 'RapidAPI subscription based; Basic free plan includes 5 video generations/month. Overage is billed per RapidAPI plan.',
-  ratePerSecond: null,
+  'rapidapi-runway': {
+    name: 'rapidapi-runway',
+    label: 'RunwayML via RapidAPI (free Basic plan)',
+    model: 'gen2 text / gen3 image (fortunehoppers listing)',
+    maxClipSeconds: 10,
+    supportsReferenceImage: true,
+    referenceImageNote: 'Reference image is sent as a data URI.',
+    supportsAudio: false,
+    native4K: false,
+    qualityNote: 'Third-party RapidAPI listing, not official Runway. Free Basic plan: 5 generations/month.',
+    envKey: 'RAPIDAPI_KEY',
+    signupUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml',
+    pricingUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml/pricing',
+    docsUrl: 'https://aivideoapi.readme.io',
+    costNote: 'Basic free plan subscribed 18 Dec 2026: $0/mo, 5 video generations/month. Quota khatam ho to HTTP 429 aata hai aur website Flow pack de deti hai — paisay nahi kategay (koi card nahi laga). 30s video = 4 generations, 60s = 8 generations.',
+    ratePerSecond: { '720p': 0, '1080p': 0, '4K': 0, '360p': 0 },
+  },
 };
 
 function listProviders() {
@@ -229,9 +228,6 @@ function billedSeconds(provider, durations, hasReferenceImage = false) {
       return durations.reduce((a, b) => a + b, 0);
     case 'luma':
       return durations.reduce((a, d) => a + (d <= 5 ? 5 : 9), 0);
-    case 'rapidapi-runway':
-      // RapidAPI RunwayML: 5s or 10s clips.
-      return durations.reduce((a, d) => a + (d <= 5 ? 5 : 10), 0);
     default:
       return durations.reduce((a, b) => a + b, 0);
   }
