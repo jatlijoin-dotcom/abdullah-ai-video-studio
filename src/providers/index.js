@@ -26,6 +26,8 @@ const { KlingProvider } = require('./kling');
 const { LumaProvider } = require('./luma');
 const { RapidApiRunwayProvider } = require('./rapidapi-runway');
 const { LocalAnimatedProvider } = require('./local-animated');
+const { FreeAiImageProvider } = require('./free-ai-image');
+const { HfZeroGpuProvider } = require('./hf-zerogpu');
 const { ProviderError } = require('./base');
 
 const CLASSES = {
@@ -35,6 +37,8 @@ const CLASSES = {
   kling: KlingProvider,
   luma: LumaProvider,
   'rapidapi-runway': RapidApiRunwayProvider,
+  'free-ai-image': FreeAiImageProvider,
+  'hf-zerogpu': HfZeroGpuProvider,
   'local-animated': LocalAnimatedProvider,
 };
 
@@ -44,6 +48,7 @@ const PKR_PER_USD = 280;
 const CAPABILITIES = {
   omni: {
     name: 'omni',
+    generativeVideo: true,
     label: 'Gemini Omni Flash (Gemini API)',
     model: 'gemini-omni-1.2-flash',
     maxClipSeconds: 15,
@@ -63,6 +68,7 @@ const CAPABILITIES = {
   },
   'veo-ga': {
     name: 'veo-ga',
+    generativeVideo: true,
     label: 'Google Veo 3.1 GA (Google Cloud / Vertex AI)',
     model: 'veo-3.1-generate-001 (or veo-3.1-fast-generate-001)',
     maxClipSeconds: 8,
@@ -83,6 +89,7 @@ const CAPABILITIES = {
   },
   runway: {
     name: 'runway',
+    generativeVideo: true,
     label: 'Runway Gen-4.5 / Gen-4 Turbo',
     model: 'gen4.5 (text + image) / gen4_turbo (image only)',
     maxClipSeconds: 10,
@@ -102,6 +109,7 @@ const CAPABILITIES = {
   },
   kling: {
     name: 'kling',
+    generativeVideo: true,
     label: 'Kling 4.0',
     model: 'kling-4.0 (kling-4.0-flash also available)',
     maxClipSeconds: 30,
@@ -122,6 +130,7 @@ const CAPABILITIES = {
   },
   luma: {
     name: 'luma',
+    generativeVideo: true,
     label: 'Luma Dream Machine (Ray 2)',
     model: 'ray-2',
     maxClipSeconds: 9,
@@ -142,6 +151,7 @@ const CAPABILITIES = {
   },
   'rapidapi-runway': {
     name: 'rapidapi-runway',
+    generativeVideo: true,
     label: 'RunwayML via RapidAPI (free Basic plan)',
     model: 'gen2 text / gen3 image (fortunehoppers listing)',
     maxClipSeconds: 10,
@@ -154,11 +164,49 @@ const CAPABILITIES = {
     signupUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml',
     pricingUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml/pricing',
     docsUrl: 'https://aivideoapi.readme.io',
-    costNote: 'Basic free plan subscribed 18 Dec 2026: $0/mo, 5 video generations/month. Quota khatam ho to HTTP 429 aata hai; website wazeh quota message dikha kar khud free local engine par fallback kar deti hai — paisay nahi kategay (koi card nahi laga). 8s test = 1 generation, 30s = 4, 60s = 8 (yani ek 60s video free monthly quota se zyada maangti hai). Google Flow koi automatic fallback NAHI hai — sirf manual copy-paste prompts ka pack milta hai.',
+    costNote: 'Basic free plan subscribed 18 Dec 2026: $0/mo, 5 video generations/month. Quota khatam ho to HTTP 429 aata hai; website wazeh quota message dikha kar free AI visual provider (asal AI manzar, animated) par jati hai — paisay nahi kategay (koi card nahi laga). 8s test = 1 generation, 30s = 4, 60s = 8 (yani ek 60s video free monthly quota se zyada maangti hai). Google Flow koi automatic fallback NAHI hai — sirf manual copy-paste prompts ka pack milta hai.',
     ratePerSecond: { '720p': 0, '1080p': 0, '4K': 0, '360p': 0 },
+  },
+  'hf-zerogpu': {
+    name: 'hf-zerogpu',
+    label: 'Hugging Face ZeroGPU — Wan 2.2 (ASLI generative video, free)',
+    model: 'Wan 2.2 image-to-video on HF ZeroGPU Space',
+    maxClipSeconds: 5,
+    supportsReferenceImage: true,
+    referenceImageNote: 'Start frame/reference tasveer se character asal mein move karta hai.',
+    supportsAudio: false,
+    native4K: false,
+    qualityNote: 'ASLI generative AI video motion hai (chalna, chehra, camera), slideshow nahi. Clip ~4-5s, 480p-720p; 8s = 2 clips jor kar.',
+    envKey: 'HF_TOKEN (free HF account, koi card nahi)',
+    signupUrl: 'https://huggingface.co/settings/tokens',
+    pricingUrl: null,
+    docsUrl: 'https://huggingface.co/docs/hub/spaces-zerogpu',
+    costNote: 'Free: HF free account ko roz ~5 minute ZeroGPU time. Baghair HF_TOKEN anonymous quota khatam milta hai (19 Dec 2026 test). Quota khatam ho to asal error, paisay nahi kategay.',
+    ratePerSecond: { '720p': 0, '1080p': 0, '4K': 0, '360p': 0 },
+    generativeVideo: true,
+  },
+  'free-ai-image': {
+    name: 'free-ai-image',
+    label: 'Free AI Visual (Pollinations Classic, no key)',
+    model: 'sana image model — har scene ki asal AI tasveer, animated zoom/pan',
+    maxClipSeconds: 30,
+    supportsReferenceImage: false,
+    referenceImageNote: 'Scene prompt se nayi AI tasveer banti hai; reference chehra lock nahi hota.',
+    supportsAudio: false,
+    native4K: false,
+    qualityNote: 'AI-generated VISUAL hai, generative AI VIDEO motion nahi — tasveer animated hoti hai. Neela gradient/caption-only kabhi nahi: image na mile to asal HTTP error ke saath job fail.',
+    envKey: 'none (optional POLLINATIONS_API_KEY for higher limits)',
+    signupUrl: 'https://enter.pollinations.ai/',
+    pricingUrl: null,
+    docsUrl: 'https://image.pollinations.ai/',
+    costNote: 'Bilkul free, koi key/card nahi. Rate limit 1 image/45s per network IP — 60s video (8 scenes) mein waqt lag sakta hai. Quota/rate-limit par asal error dikhta hai, jhooti kamyabi nahi.',
+    ratePerSecond: { '720p': 0, '1080p': 0, '4K': 0, '360p': 0 },
+    aiVisual: true,
+    generativeVideo: false,
   },
   'local-animated': {
     name: 'local-animated',
+    generativeVideo: false,
     label: 'Local Free Engine (website ke andar, FFmpeg)',
     model: 'animated reference-picture video (zoom/pan + captions + music)',
     maxClipSeconds: 30,
@@ -171,7 +219,7 @@ const CAPABILITIES = {
     signupUrl: null,
     pricingUrl: null,
     docsUrl: null,
-    costNote: 'Bilkul free, unlimited (sirf server compute). Quota khatam honay par website khud isi par fallback kar deti hai taake video rukay nahi.',
+    costNote: 'Bilkul free, unlimited (sirf server compute). Reference tasveer ho tabhi chalta hai; tasveer ke baghair gradient video banana band hai — wazeh error aata hai.',
     ratePerSecond: { '720p': 0, '1080p': 0, '4K': 0, '360p': 0 },
   },
 };
@@ -208,6 +256,10 @@ function isConfigured(name) {
       return Boolean(process.env.LUMA_API_KEY);
     case 'rapidapi-runway':
       return Boolean(process.env.RAPIDAPI_KEY);
+    case 'hf-zerogpu':
+      return Boolean(process.env.HF_TOKEN);
+    case 'free-ai-image':
+      return true; // Pollinations Classic: no key needed
     case 'local-animated':
       return true; // self-hosted, no key ever needed
     default:
@@ -215,7 +267,7 @@ function isConfigured(name) {
   }
 }
 
-const PROVIDER_ORDER = ['rapidapi-runway', 'omni', 'veo-ga', 'runway', 'kling', 'luma', 'local-animated'];
+const PROVIDER_ORDER = ['rapidapi-runway', 'hf-zerogpu', 'free-ai-image', 'omni', 'veo-ga', 'runway', 'kling', 'luma', 'local-animated'];
 
 /** Sirf woh providers jin ki key asal mein set hai (local-animated hamesha). */
 function configuredProviders() {
@@ -234,7 +286,7 @@ function detectConfiguredProvider() {
  */
 function resolveEffectiveProvider(preferred) {
   if (preferred && isConfigured(preferred)) return preferred;
-  return detectConfiguredProvider() || 'local-animated';
+  return detectConfiguredProvider() || 'free-ai-image';
 }
 
 /** Fallback chain: maujooda provider ke baad agla configured, aakhir local. */
@@ -263,9 +315,9 @@ function quotaInfo(provider, durationSeconds) {
         ? `Quota warning: RapidAPI free plan mein mahinay ki sirf ${RAPIDAPI_MONTHLY_LIMIT} generations hain, ` +
           `lekin ${durationSeconds}s video ko ${needed} generations chahiyein — ye free quota mein poori nahi ban sakti. ` +
           'Pehle 8 second ki Test Video (1 generation) try karein. Quota khatam honay par paisay nahi kategay ' +
-          '(koi card nahi laga) aur website khud free local engine se animated MP4 bana degi — woh generative AI video nahi hogi.'
+          '(koi card nahi laga) aur website free AI visual provider se asal AI manzar wali MP4 banayegi (animated tasveer, generative motion nahi); woh bhi fail ho to asal error ke saath job fail hoga, gradient video kabhi success nahi hogi.'
         : `RapidAPI free plan: mahinay ki ${RAPIDAPI_MONTHLY_LIMIT} generations; ye ${durationSeconds}s video ${needed} generation(s) legi. ` +
-          'Quota pehle se khatam ho to HTTP 429 aayega, paisay nahi kategay, aur website free local engine par fallback kar degi.',
+          'Quota pehle se khatam ho to HTTP 429 aayega, paisay nahi kategay, aur website free AI visual provider par jayegi; woh bhi fail ho to asal error dikhega.',
   };
 }
 
