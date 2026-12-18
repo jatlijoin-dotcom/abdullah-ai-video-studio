@@ -3,7 +3,9 @@
  * providers/index.js — provider registry, capability table and cost estimation.
  *
  * Current providers (verified 2026-11-22):
- * - omni:   Gemini Omni Flash (gemini-omni-1.2-flash) via the Gemini API — DEFAULT.
+ * - omni:   Gemini Omni Flash (gemini-omni-1.2-flash) via the Gemini API (paid,
+ *            sirf tab jab GOOGLE_GEMINI_API_KEY set ho — default kabhi
+ *            ghair-configured provider nahi hota, dekhein resolveEffectiveProvider).
  *            Veo 3.1 Preview models are DEAD (shut down Oct 22, 2026) and are not
  *            referenced anywhere in this codebase.
  * - veo-ga: Google Veo 3.1 GA (veo-3.1-generate-001) on Google Cloud / Vertex AI —
@@ -23,6 +25,7 @@ const { RunwayProvider } = require('./runway');
 const { KlingProvider } = require('./kling');
 const { LumaProvider } = require('./luma');
 const { RapidApiRunwayProvider } = require('./rapidapi-runway');
+const { LocalAnimatedProvider } = require('./local-animated');
 const { ProviderError } = require('./base');
 
 const CLASSES = {
@@ -32,6 +35,7 @@ const CLASSES = {
   kling: KlingProvider,
   luma: LumaProvider,
   'rapidapi-runway': RapidApiRunwayProvider,
+  'local-animated': LocalAnimatedProvider,
 };
 
 /** Approximate PKR/USD rate used in estimates — labelled approximate everywhere. */
@@ -150,7 +154,24 @@ const CAPABILITIES = {
     signupUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml',
     pricingUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml/pricing',
     docsUrl: 'https://aivideoapi.readme.io',
-    costNote: 'Basic free plan subscribed 18 Dec 2026: $0/mo, 5 video generations/month. Quota khatam ho to HTTP 429 aata hai aur website Flow pack de deti hai — paisay nahi kategay (koi card nahi laga). 30s video = 4 generations, 60s = 8 generations.',
+    costNote: 'Basic free plan subscribed 18 Dec 2026: $0/mo, 5 video generations/month. Quota khatam ho to HTTP 429 aata hai; website wazeh quota message dikha kar khud free local engine par fallback kar deti hai — paisay nahi kategay (koi card nahi laga). 8s test = 1 generation, 30s = 4, 60s = 8 (yani ek 60s video free monthly quota se zyada maangti hai). Google Flow koi automatic fallback NAHI hai — sirf manual copy-paste prompts ka pack milta hai.',
+    ratePerSecond: { '720p': 0, '1080p': 0, '4K': 0, '360p': 0 },
+  },
+  'local-animated': {
+    name: 'local-animated',
+    label: 'Local Free Engine (website ke andar, FFmpeg)',
+    model: 'animated reference-picture video (zoom/pan + captions + music)',
+    maxClipSeconds: 30,
+    supportsReferenceImage: true,
+    referenceImageNote: 'Reference picture pura show hota hai, face crop nahi; wahi chehra har scene mein.',
+    supportsAudio: false,
+    native4K: false,
+    qualityNote: 'Generative AI nahi hai: tasveer animated hoti hai, character khud move/bol nahi sakta. Badlay mein $0, koi key/quota/card nahi.',
+    envKey: 'none (hamesha available)',
+    signupUrl: null,
+    pricingUrl: null,
+    docsUrl: null,
+    costNote: 'Bilkul free, unlimited (sirf server compute). Quota khatam honay par website khud isi par fallback kar deti hai taake video rukay nahi.',
     ratePerSecond: { '720p': 0, '1080p': 0, '4K': 0, '360p': 0 },
   },
 };
@@ -187,22 +208,72 @@ function isConfigured(name) {
       return Boolean(process.env.LUMA_API_KEY);
     case 'rapidapi-runway':
       return Boolean(process.env.RAPIDAPI_KEY);
+    case 'local-animated':
+      return true; // self-hosted, no key ever needed
     default:
       return false;
   }
 }
 
-function detectConfiguredProvider() {
-  const order = ['rapidapi-runway', 'omni', 'veo-ga', 'runway', 'kling', 'luma'];
-  for (const name of order) {
-    if (isConfigured(name)) return name;
-  }
-  return null;
+const PROVIDER_ORDER = ['rapidapi-runway', 'omni', 'veo-ga', 'runway', 'kling', 'luma', 'local-animated'];
+
+/** Sirf woh providers jin ki key asal mein set hai (local-animated hamesha). */
+function configuredProviders() {
+  return PROVIDER_ORDER.filter((name) => isConfigured(name));
 }
 
-/** Scene durations for a project: 60s -> [8,8,8,8,8,8,8,4]; 30s -> [8,8,8,6]. */
+function detectConfiguredProvider() {
+  return configuredProviders()[0] || null;
+}
+
+/**
+ * Effective/default provider: user ki pasand sirf tab jab woh configured
+ * ho; warna pehla configured provider; warna free local engine.
+ * Ghair-configured provider (masalan omni baghair Gemini key) kabhi
+ * default nahi banta — yahi 18 Dec 2026 ka asal bug tha.
+ */
+function resolveEffectiveProvider(preferred) {
+  if (preferred && isConfigured(preferred)) return preferred;
+  return detectConfiguredProvider() || 'local-animated';
+}
+
+/** Fallback chain: maujooda provider ke baad agla configured, aakhir local. */
+function nextFallbackProvider(current, tried = []) {
+  const chain = configuredProviders().filter((n) => n !== current && !tried.includes(n));
+  return chain[0] || (current !== 'local-animated' && !tried.includes('local-animated') ? 'local-animated' : null);
+}
+
+/** Ek video kitni provider generations legi (har scene = 1 generation). */
+function generationsNeeded(durationSeconds) {
+  return sceneDurations(durationSeconds).length;
+}
+
+/** RapidAPI free plan ki maloom quota (18 Dec 2026 subscribed plan). */
+const RAPIDAPI_MONTHLY_LIMIT = 5;
+function quotaInfo(provider, durationSeconds) {
+  if (provider !== 'rapidapi-runway') return null;
+  const needed = generationsNeeded(durationSeconds);
+  return {
+    provider,
+    monthlyLimit: RAPIDAPI_MONTHLY_LIMIT,
+    generationsNeeded: needed,
+    exceedsMonthlyLimit: needed > RAPIDAPI_MONTHLY_LIMIT,
+    warning:
+      needed > RAPIDAPI_MONTHLY_LIMIT
+        ? `Quota warning: RapidAPI free plan mein mahinay ki sirf ${RAPIDAPI_MONTHLY_LIMIT} generations hain, ` +
+          `lekin ${durationSeconds}s video ko ${needed} generations chahiyein — ye free quota mein poori nahi ban sakti. ` +
+          'Pehle 8 second ki Test Video (1 generation) try karein. Quota khatam honay par paisay nahi kategay ' +
+          '(koi card nahi laga) aur website khud free local engine se animated MP4 bana degi — woh generative AI video nahi hogi.'
+        : `RapidAPI free plan: mahinay ki ${RAPIDAPI_MONTHLY_LIMIT} generations; ye ${durationSeconds}s video ${needed} generation(s) legi. ` +
+          'Quota pehle se khatam ho to HTTP 429 aayega, paisay nahi kategay, aur website free local engine par fallback kar degi.',
+  };
+}
+
+/** Scene durations: 8s->[8]; 30s->[8,8,8,6]; 60s->[8,8,8,8,8,8,8,4]. */
 function sceneDurations(durationSeconds) {
-  return durationSeconds === 60 ? [8, 8, 8, 8, 8, 8, 8, 4] : [8, 8, 8, 6];
+  if (durationSeconds === 60) return [8, 8, 8, 8, 8, 8, 8, 4];
+  if (durationSeconds === 30) return [8, 8, 8, 6];
+  return [8];
 }
 
 /**
@@ -372,6 +443,13 @@ module.exports = {
   getProvider,
   isConfigured,
   detectConfiguredProvider,
+  configuredProviders,
+  resolveEffectiveProvider,
+  nextFallbackProvider,
+  generationsNeeded,
+  quotaInfo,
+  RAPIDAPI_MONTHLY_LIMIT,
+  PROVIDER_ORDER,
   sceneDurations,
   billedSeconds,
   estimateCost,
