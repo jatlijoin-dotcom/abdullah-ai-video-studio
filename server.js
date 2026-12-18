@@ -22,6 +22,9 @@ const characterRoutes = require('./src/routes/characters');
 const settingsRoutes = require('./src/routes/settings');
 const estimateRoutes = require('./src/routes/estimate');
 const dashboardRoutes = require('./src/routes/dashboard');
+const platformRoutes = require('./src/routes/platform');
+const toolsRoutes = require('./src/routes/tools');
+const { attachUser, migratePlatform } = require('./src/platform');
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -30,6 +33,11 @@ const VERSION = require('./package.json').version;
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
+app.use((req,res,next)=>{res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','SAMEORIGIN');res.setHeader('Referrer-Policy','same-origin');next();});
+// Simple per-IP rate limit for API writes (abuse prevention, free tier).
+const hits=new Map();
+app.use('/api',(req,res,next)=>{if(req.method==='GET')return next();const k=req.ip;const now=Date.now();const arr=(hits.get(k)||[]).filter(t=>now-t<60000);arr.push(now);hits.set(k,arr);if(arr.length>60)return res.status(429).json({error:'Bohat zyada requests — aik minute ruk kar try karein.'});next();});
+app.use(attachUser);
 
 // Static frontend — the website in ./frontend/ (index.html, app.js,
 // styles.css) is served at /. Registered before the API routes, but it
@@ -67,6 +75,8 @@ app.use('/api/characters', characterRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/estimate', estimateRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api', platformRoutes);
+app.use('/api/tools', toolsRoutes);
 
 // SPA fallback: any non-API route serves the frontend index (if present).
 app.get('*', (req, res, next) => {
@@ -102,6 +112,7 @@ app.use((err, req, res, _next) => {
 
 async function main() {
   initDb();
+  migratePlatform();
   ffmpegAvailable = await checkFfmpeg();
   if (!ffmpegAvailable) {
     console.warn(
