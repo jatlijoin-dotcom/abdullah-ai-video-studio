@@ -75,9 +75,8 @@ function resolveProvider() {
     return { demo: false, providerName: 'rapidapi-runway' };
   }
   if (isConfigured('hf-zerogpu')) return { demo: false, providerName: 'hf-zerogpu' };
-  // Koi free generative provider configured nahi: rapidapi par asal
-  // quota error aayega, phir paid approval / wazeh fail. Slideshow nahi.
-  return { demo: false, providerName: 'rapidapi-runway' };
+  // LTX-Video free Space: koi key nahi, asli moving video.
+  return { demo: false, providerName: 'free-moving-video' };
 }
 
 /** Free generative quota khatam + paid configured: job roko, ijazat mango.
@@ -339,7 +338,7 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
         storyPrompt: project.prompt,
       }, job.id, i + 1, scenes.length, providerName);
       // VISUAL VALIDATION: asal manzar hai ya gradient/caption-only?
-      const visual = await validateClipVisuals(result.clipPath);
+      const visual = await validateClipVisuals(result.clipPath, { requireMotion: hybrid.GENERATIVE_FREE ? hybrid.GENERATIVE_FREE.includes(providerName) : ['rapidapi-runway','hf-zerogpu','free-moving-video'].includes(providerName) });
       if (!visual.ok) {
         throw new ProviderError('VISUAL_VALIDATION_FAILED',
           `Scene ${i + 1} visual validation FAIL (${providerName}): ${visual.reasons.join('; ')}. ` +
@@ -484,6 +483,12 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
         queue.updateJob(job.id, { error: reason });
         queue.updateProgress(job.id, 12, reason);
         return await processJob(job.id, 'hf-zerogpu', [...triedProviders, current]);
+      }
+      if (current !== 'free-moving-video' && !triedProviders.includes('free-moving-video')) {
+        const reason = `${asalError} Ab free LTX-Video (asli moving video, $0) se koshish ho rahi hai.`;
+        queue.updateJob(job.id, { error: reason });
+        queue.updateProgress(job.id, 12, reason);
+        return await processJob(job.id, 'free-moving-video', [...triedProviders, current]);
       }
       // 2) Free bhi fail + paid configured: ijazat mango, paid auto nahi.
       if (hybrid.paidCandidate() && !triedProviders.includes('paid-approval')) {

@@ -9,8 +9,8 @@ const crypto = require('node:crypto');
 const { initDb, nowIso } = require('./db');
 const { CAPABILITIES, isConfigured, estimateCost, RAPIDAPI_MONTHLY_LIMIT } = require('./providers');
 
-const FREE_PROVIDERS = ['rapidapi-runway', 'hf-zerogpu', 'free-ai-image', 'local-animated'];
-const GENERATIVE_FREE = ['rapidapi-runway', 'hf-zerogpu']; // asli moving video; baaki animated tasveer, sirf user khud chunay to
+const FREE_PROVIDERS = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video', 'free-ai-image', 'local-animated'];
+const GENERATIVE_FREE = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video']; // asli moving video; baaki animated tasveer, sirf user khud chunay to
 const PAID_PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma'];
 const isPaidProvider = (n) => PAID_PROVIDERS.includes(n);
 const isFreeProvider = (n) => FREE_PROVIDERS.includes(n);
