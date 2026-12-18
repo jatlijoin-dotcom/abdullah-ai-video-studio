@@ -1,6 +1,6 @@
 'use strict';
 /** RapidAPI RunwayML (fortunehoppers) adapter. Env: RAPIDAPI_KEY.
- * Host runwayml.p.rapidapi.com; POST /runway/generate/text,
+ * Host runwayml.p.rapidapi.com; POST /generate/text,
  * GET /status?uuid=. Free Basic plan: 5 generations/month.
  * No Urdu dialogue audio; pipeline adds voiceover/music. */
 const fs=require('fs'),path=require('path');
@@ -20,10 +20,10 @@ class RapidApiRunwayProvider extends VideoProvider{
   let data;
   try{
    if(referenceImagePath){
-    const res=await client.post('/runway/generate/image',{img_prompt:imageToDataUri(referenceImagePath),text_prompt:scenePrompt,model:'gen3',time});
+    const res=await client.post('/generate/image',{img_prompt:imageToDataUri(referenceImagePath),text_prompt:scenePrompt,model:'gen3',time});
     data=res.data;
    }else{
-    const res=await client.post('/runway/generate/text',{text_prompt:scenePrompt,model:'gen2',width:vertical?768:1344,height:vertical?1344:768,motion:5,time:4});
+    const res=await client.post('/generate/text',{text_prompt:scenePrompt,model:'gen3',width:vertical?768:1344,height:vertical?1344:768,motion:5,time:5});
     data=res.data;
    }
   }catch(err){throw new ProviderError('PROVIDER_ERROR',`RapidAPI Runway request failed: ${msg(err)}`);}
@@ -39,7 +39,7 @@ class RapidApiRunwayProvider extends VideoProvider{
     await fs.promises.mkdir(outDir,{recursive:true});
     const dest=path.join(outDir,`rapidapi-runway-${randomUUID()}.mp4`);
     await downloadToFile(url,dest);
-    return{clipPath:dest,providerJobId:uuid,durationSec:referenceImagePath?time:4,status:'complete'};
+    return{clipPath:dest,providerJobId:uuid,durationSec:referenceImagePath?time:5,status:'complete'};
    }
    if(status==='failed'||status==='error')throw new ProviderError('PROVIDER_ERROR',`RapidAPI Runway generation failed: ${st.error||st.message||'unknown'}`);
    if(Date.now()-started>10*60*1000)throw new ProviderError('PROVIDER_TIMEOUT',`RapidAPI Runway timed out (uuid ${uuid}).`);
