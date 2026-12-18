@@ -9,7 +9,8 @@ const crypto = require('node:crypto');
 const { initDb, nowIso } = require('./db');
 const { CAPABILITIES, isConfigured, estimateCost, RAPIDAPI_MONTHLY_LIMIT } = require('./providers');
 
-const FREE_PROVIDERS = ['rapidapi-runway', 'local-animated'];
+const FREE_PROVIDERS = ['rapidapi-runway', 'hf-zerogpu', 'free-ai-image', 'local-animated'];
+const GENERATIVE_FREE = ['rapidapi-runway', 'hf-zerogpu']; // asli moving video; baaki animated tasveer, sirf user khud chunay to
 const PAID_PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma'];
 const isPaidProvider = (n) => PAID_PROVIDERS.includes(n);
 const isFreeProvider = (n) => FREE_PROVIDERS.includes(n);
@@ -35,12 +36,14 @@ function freeStatus() {
     const limit = name === 'rapidapi-runway' ? RAPIDAPI_MONTHLY_LIMIT : null;
     return {
       name, label: cap.label, model: cap.model, tier: 'free',
-      generative: name !== 'local-animated',
+      generative: GENERATIVE_FREE.includes(name),
+      generativeVideo: GENERATIVE_FREE.includes(name),
+      aiVisual: name === 'rapidapi-runway' || name === 'free-ai-image',
       configured: isConfigured(name),
       monthlyLimit: limit,
       usedThisMonthOnThisWebsite: used,
-      remainingFreeCredits: limit === null ? 'unlimited (local server compute)' : Math.max(0, limit - used),
-      remainingNote: limit === null ? 'Local engine: koi quota nahi; animated picture MP4, generative AI nahi.'
+      remainingFreeCredits: name === 'free-ai-image' ? 'free, rate-limited (1 image/45s per network)' : limit === null ? 'unlimited (local server compute)' : Math.max(0, limit - used),
+      remainingNote: name === 'free-ai-image' ? 'Free AI visual: har scene ki asal AI tasveer animated; generative motion nahi. Rate limit 1 image/45s per network.' : limit === null ? 'Local engine: sirf reference tasveer ke saath; tasveer ke baghair gradient video band hai.'
         : 'Ye hisaab sirf is website se ki gayi generations ka hai; RapidAPI account ki asal quota bahar ke use se bhi kam ho sakti hai. Quota khatam ho to HTTP 429 aayega.',
       costUsd: 0,
     };
@@ -161,6 +164,6 @@ function dashboard() {
     history,
   };
 }
-module.exports = { FREE_PROVIDERS, PAID_PROVIDERS, isPaidProvider, isFreeProvider, recordUsage, usageThisMonth,
+module.exports = { FREE_PROVIDERS, GENERATIVE_FREE, PAID_PROVIDERS, isPaidProvider, isFreeProvider, recordUsage, usageThisMonth,
   freeStatus, paidStatus, configuredPaidProviders, paidCandidate, createPaidApproval, getApprovalByJob,
   publicApproval, takeApprovalToken, approvePaid, cancelPaid, consumePaidApproval, dashboard };
