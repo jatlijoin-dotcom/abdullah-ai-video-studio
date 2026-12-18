@@ -113,7 +113,9 @@ async function refreshHealth() {
       badge.textContent = 'LIVE — ' + (h.configuredProvider || 'provider');
       badge.className = 'badge badge-live';
       banner.className = 'banner banner-live';
-      banner.innerHTML = '<strong>Live Mode.</strong> Provider connected hai (' + esc(h.configuredProvider || '') + '). Generate se asli AI video banegi aur paise kharch honge — pehle qeemat zaroor dekhein.';
+      banner.innerHTML = h.configuredProvider === 'rapidapi-runway'
+        ? '<strong>Live Mode.</strong> RapidAPI free plan connected hai (mahinay mein 5 video generations, koi card nahi laga — paisay nahi kategay). Quota khatam ho jaye to website Google Flow pack de degi, jis se Flow ke roz free credits par asli video banegi. Unlimited free kahin nahi hota.'
+        : '<strong>Live Mode.</strong> Provider connected hai (' + esc(h.configuredProvider || '') + '). Generate se asli AI video banegi aur paise kharch honge — pehle qeemat zaroor dekhein.';
     }
     homeHealth.textContent =
       'Version ' + h.version + ' — FFmpeg: ' + (h.ffmpegAvailable ? 'Yes' : 'No') +
@@ -141,12 +143,12 @@ function estimateTableHtml(est) {
   let html = '<h2>Qeemat (verified rates)</h2>';
   html += '<p>Is video ki qeemat: <strong>$' + est.videoCostUsd + ' (PKR ' + est.videoCostPkr + ')</strong> — ' +
     esc(est.durationSeconds) + ' second, ' + esc(est.quality) + '.</p>';
-  html += '<table><thead><tr><th>Video</th>' + quals.map((q) => '<th class="num">' + q + '</th>').join('') + '</tr></thead><tbody>';
+  html += '<div class="table-scroll"><table><thead><tr><th>Video</th>' + quals.map((q) => '<th class="num">' + q + '</th>').join('') + '</tr></thead><tbody>';
   [8, 60].forEach((s) => {
     html += '<tr><td>' + (s === 8 ? '8s test clip' : '60s video') + '</td>' +
       quals.map((q) => '<td class="num">' + cell(s, q) + '</td>').join('') + '</tr>';
   });
-  html += '</tbody></table>';
+  html += '</tbody></table></div>';
   html += '<p class="muted">Model: <code>' + esc(est.model || '') + '</code> — verified from ' +
     '<a href="' + esc(est.verifiedFrom || '') + '" target="_blank" rel="noopener">official pricing page</a>' +
     ' (' + esc(est.verifiedAt || '') + '). Kharch se pehle rate dobara check karein. PKR taqreeban hai (280 PKR/USD).</p>';
@@ -168,8 +170,10 @@ async function showEstimate() {
   box.classList.remove('hidden');
   box.innerHTML = '<p class="muted">Qeemat load ho rahi hai…</p>';
   try {
+    const h = await api('/api/health').catch(() => null);
+    const prov = (h && !h.demoMode && h.configuredProvider) || 'omni';
     const est = await api(
-      '/api/estimate?provider=omni&quality=' + encodeURIComponent(segValue('qualitySeg')) +
+      '/api/estimate?provider=' + encodeURIComponent(prov) + '&quality=' + encodeURIComponent(segValue('qualitySeg')) +
       '&durationSeconds=' + encodeURIComponent(segValue('durationSeg'))
     );
     box.innerHTML = estimateTableHtml(est);
@@ -329,7 +333,7 @@ async function generate() {
     if (res.demo) {
       setJobBox('Demo Mode — storyboard plan ban raha hai…', 5, res.message || '');
     } else {
-      setJobBox('Job queued — provider: ' + (res.estimate ? 'Omni' : ''), 5, res.message || '');
+      setJobBox('Job queued — provider: ' + (res.providerName || ''), 5, res.message || '');
     }
     pollJob(res.jobId, res.projectId);
   } catch (e) {
