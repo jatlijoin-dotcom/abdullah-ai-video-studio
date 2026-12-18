@@ -114,13 +114,16 @@ router.post('/generate', (req, res) => {
     title: project.title,
     status: job.status,
     demo,
+    providerName: demo ? null : resolved.providerName,
     demoReason: demo ? resolved.reason : null,
     estimatedCostUsd: estimate ? estimate.videoCostUsd : null,
     estimatedCostPkr: estimate ? estimate.videoCostPkr : null,
     estimate,
     message: demo
       ? 'Demo Mode: no AI video provider is connected. This job will return a real storyboard + scene-prompt plan — not a video. Connect a provider key in .env to generate real AI clips.'
-      : `Job queued with provider "${resolved.providerName}". Poll GET /api/jobs/${job.id} for progress.`,
+      : resolved.providerName === 'rapidapi-runway'
+        ? `Job queued (RapidAPI free plan: 5 generations/month; ye video ${b.durationSeconds === 60 ? 8 : 4} generations legi). Quota khatam hua to paisay nahi kategay aur Flow pack mil jayega.`
+        : `Job queued with provider "${resolved.providerName}". Poll GET /api/jobs/${job.id} for progress.`,
   });
 });
 

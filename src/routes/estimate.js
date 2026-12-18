@@ -25,7 +25,7 @@ const {
 
 const router = express.Router();
 
-const PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma'];
+const PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma', 'rapidapi-runway'];
 const QUALITIES = ['720p', '1080p', '4K'];
 
 /** Verified 2026-11-22 from the official Gemini API pricing page. */
