@@ -540,3 +540,22 @@ their scene times, mixes with music, assembles a real MP4 and probes it
   provider's reason — rewrite that scene's prompt and retry.
 - **Render free tier:** ephemeral disk (DB + files lost on restart) and
   15-minute idle sleep (a 10–20 minute job may be interrupted).
+
+## 18 Dec 2026 — Live mode, quota aur Flow pack (tension khatam)
+
+- Website Live hai: `DEMO_MODE=false`, RapidAPI RunwayML free Basic plan
+  (5 generations/month, koi card nahi — paisay nahi kategay).
+- **Unlimited free AI video kahin nahi hoti** (ChatGPT ne bhi yahi kaha,
+  18 Dec 2026). Har clip ka kharcha provider uthata hai, is liye quota hota hai.
+- 30s video = 4 generations, 60s = 8 generations. Quota khatam ho to
+  HTTP 429 aata hai; ab job retry mein waqt zaya nahi karta — website
+  seedha **Google Flow pack** de deti hai: har scene ka copy-paste prompt
+  (Veo 3.1-Lite, 9:16, 8s, reference picture, ek banda bolay, exact Urdu
+  dialogue), narration script aur assembly checklist. Flow ke roz
+  50 free credits/Gmail se asli video wahan banegi.
+- Reference picture ab RapidAPI ko bhi bheji jati hai (pehle bug tha:
+  picture ja hi nahi rahi thi).
+- Qeemat ab asal provider ki dikhti hai (RapidAPI free = $0), Omni ki
+  $2.10 wali ghalat qeemat nahi.
+- Asli unlimited ke liye paid provider key + billing lazmi hai
+  (Gemini Omni 720p $0.07/s; 60s ≈ $4.20). Key sirf server env mein.
