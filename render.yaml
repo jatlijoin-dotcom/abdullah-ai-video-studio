@@ -1,6 +1,6 @@
 # Abdullah AI Video Studio — Render Blueprint
 # Apply from the Render Dashboard: New → Blueprint → select this repo.
-# The service is created on the FREE plan in Demo Mode (DEMO_MODE=true).
+# The service is created on the FREE plan in Demo Mode (DEMO_MODE=false).
 # No secrets are stored in this file: keys marked `sync: false` are
 # requested by Render during setup and live only in the dashboard's
 # environment variables — never in code, chat or the repo.
@@ -19,13 +19,15 @@ services:
       - key: NODE_ENV
         value: production
       - key: DEMO_MODE
-        value: "true"
+        value: "false"
       - key: DATABASE_PATH
         value: /app/storage/studio.db
       - key: STORAGE_PATH
         value: /app/storage
       # Provider keys — Render asks for these when the Blueprint is
       # applied. Leave them empty until she approves real generation.
+      - key: RAPIDAPI_KEY
+        sync: false
       - key: GOOGLE_GEMINI_API_KEY
         sync: false
       - key: ELEVENLABS_API_KEY
