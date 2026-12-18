@@ -52,7 +52,7 @@ function migrate(d) {
       title TEXT NOT NULL,
       prompt TEXT NOT NULL,
       mode TEXT NOT NULL CHECK (mode IN ('realistic', 'cartoon')),
-      duration_seconds INTEGER NOT NULL CHECK (duration_seconds IN (30, 60)),
+      duration_seconds INTEGER NOT NULL CHECK (duration_seconds IN (8, 30, 60)),
       aspect TEXT NOT NULL CHECK (aspect IN ('9:16', '16:9')),
       quality TEXT NOT NULL CHECK (quality IN ('720p', '1080p', '4K')),
       language TEXT NOT NULL CHECK (language IN ('ur', 'hi', 'en')),
@@ -101,6 +101,18 @@ function migrate(d) {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS provider_usage (
+      id TEXT PRIMARY KEY, provider TEXT NOT NULL, job_id TEXT,
+      generations INTEGER NOT NULL DEFAULT 1, outcome TEXT NOT NULL DEFAULT 'attempt',
+      month TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS paid_approvals (
+      id TEXT PRIMARY KEY, job_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT,
+      duration_seconds INTEGER NOT NULL, quality TEXT NOT NULL,
+      cost_usd REAL, cost_pkr INTEGER, token_hash TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending', expires_at TEXT NOT NULL,
+      approved_at TEXT, consumed_at TEXT, created_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL,
@@ -115,7 +127,9 @@ function migrate(d) {
     const seed = d.prepare(
       'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)'
     );
-    seed.run('provider', process.env.DEFAULT_PROVIDER || 'omni', now);
+    // Default provider kabhi ghair-configured nahi: DEFAULT_PROVIDER sirf
+    // tab jab us ki key set ho, warna pehla configured, warna local free.
+    seed.run('provider', effectiveDefaultProvider(), now);
     seed.run('default_mode', 'cartoon', now);
     seed.run('default_duration_seconds', '60', now);
     seed.run('default_aspect', '9:16', now);
@@ -137,9 +151,76 @@ function migrate(d) {
   const seed2 = d.prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)');
   if (!setRows.includes('narrator_voice_provider')) seed2.run('narrator_voice_provider', 'google-tts', now2);
   if (!setRows.includes('narrator_voice_id')) seed2.run('narrator_voice_id', '', now2);
-  // - the old default provider was 'veo' (Veo 3.1 Preview, dead since Oct 22, 2026):
-  //   migrate any existing 'veo' setting to the new default 'omni'.
-  d.prepare("UPDATE settings SET value = 'omni' WHERE key = 'provider' AND value = 'veo'").run();
+  // - purana default 'veo' (dead) ya ghair-configured 'omni' (Gemini key
+  //   set nahi) — dono ko effective configured provider par le jao.
+  //   Yahi Settings mein "Default provider: omni / Configured: No" wala bug tha.
+  const provRow = d.prepare("SELECT value FROM settings WHERE key = 'provider'").get();
+  if (!provRow || !providerIsConfigured(provRow.value)) {
+    const eff = effectiveDefaultProvider();
+    d.prepare(
+      `INSERT INTO settings (key, value, updated_at) VALUES ('provider', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    ).run(eff, new Date().toISOString());
+  }
+  const jobCols = d.prepare('PRAGMA table_info(jobs)').all().map((c) => c.name);
+  if (!jobCols.includes('provider_used')) d.exec("ALTER TABLE jobs ADD COLUMN provider_used TEXT");
+  // - 8 second test video: purani projects table ka CHECK (30,60) tha,
+  //   usay (8,30,60) par rebuild karo (data mehfooz rehta hai).
+  const projSql = d.prepare(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='projects'"
+  ).get();
+  if (projSql && !/duration_seconds IN \(8, 30, 60\)/.test(projSql.sql)) {
+    d.exec('PRAGMA foreign_keys = OFF;');
+    d.exec(`CREATE TABLE projects_new (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      mode TEXT NOT NULL CHECK (mode IN ('realistic', 'cartoon')),
+      duration_seconds INTEGER NOT NULL CHECK (duration_seconds IN (8, 30, 60)),
+      aspect TEXT NOT NULL CHECK (aspect IN ('9:16', '16:9')),
+      quality TEXT NOT NULL CHECK (quality IN ('720p', '1080p', '4K')),
+      language TEXT NOT NULL CHECK (language IN ('ur', 'hi', 'en')),
+      voiceover INTEGER NOT NULL DEFAULT 1,
+      music INTEGER NOT NULL DEFAULT 1,
+      character_id TEXT REFERENCES characters(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'draft',
+      demo INTEGER NOT NULL DEFAULT 0,
+      output_path TEXT,
+      demo_output_path TEXT,
+      upscaled_4k INTEGER NOT NULL DEFAULT 0,
+      storyboard_json TEXT,
+      error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );`);
+    d.exec('INSERT INTO projects_new SELECT * FROM projects;');
+    d.exec('DROP TABLE projects;');
+    d.exec('ALTER TABLE projects_new RENAME TO projects;');
+    d.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
+/** Provider configured hai ya nahi — sirf env keys dekhta hai, key kabhi return nahi karta. */
+function providerIsConfigured(name) {
+  switch (name) {
+    case 'omni': return Boolean(process.env.GOOGLE_GEMINI_API_KEY);
+    case 'veo-ga': return Boolean(process.env.GOOGLE_CLOUD_PROJECT && process.env.GOOGLE_APPLICATION_CREDENTIALS && process.env.VEO_GA_GCS_BUCKET);
+    case 'runway': return Boolean(process.env.RUNWAY_API_KEY);
+    case 'kling': return Boolean(process.env.KLING_API_KEY);
+    case 'luma': return Boolean(process.env.LUMA_API_KEY);
+    case 'rapidapi-runway': return Boolean(process.env.RAPIDAPI_KEY);
+    case 'local-animated': return true;
+    default: return false;
+  }
+}
+
+function effectiveDefaultProvider() {
+  const wanted = process.env.DEFAULT_PROVIDER;
+  if (wanted && providerIsConfigured(wanted)) return wanted;
+  for (const name of ['rapidapi-runway', 'omni', 'veo-ga', 'runway', 'kling', 'luma']) {
+    if (providerIsConfigured(name)) return name;
+  }
+  return 'local-animated';
 }
 
 /** Close the database (used on graceful shutdown). */
@@ -154,4 +235,4 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-module.exports = { initDb, getDbPath, closeDb, nowIso };
+module.exports = { initDb, getDbPath, closeDb, nowIso, providerIsConfigured, effectiveDefaultProvider };

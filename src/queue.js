@@ -23,6 +23,8 @@ const VALID_STATUSES = [
   'complete',
   'demo_complete',
   'failed',
+  'awaiting_paid_approval',
+  'cancelled',
 ];
 
 function createJob(projectId) {
@@ -73,7 +75,7 @@ function claimNext() {
 
 function updateJob(id, patch) {
   const db = initDb();
-  const allowed = ['status', 'progress', 'current_step', 'error', 'retries'];
+  const allowed = ['status', 'progress', 'current_step', 'error', 'retries', 'provider_used'];
   const sets = [];
   const values = [];
   for (const key of allowed) {
@@ -109,7 +111,7 @@ function failJob(id, error) {
   const job = getJob(id);
   if (!job) return { job: null, willRetry: false };
   const message = error instanceof Error ? error.message : String(error);
-  const nonRetryable = /\b429\b|quota|exceeded the monthly/i.test(message);
+  const nonRetryable = /\b429\b|quota|exceeded the monthly|PAID_NO_RETRY/i.test(message);
   if (!nonRetryable && job.retries < MAX_RETRIES) {
     const next = updateJob(id, {
       status: 'queued',
@@ -136,6 +138,7 @@ function normalize(row) {
     currentStep: row.current_step,
     error: row.error,
     retries: row.retries,
+    providerUsed: row.provider_used || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

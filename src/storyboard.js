@@ -30,7 +30,7 @@
 const MODES = ['realistic', 'cartoon'];
 const LANGUAGES = ['ur', 'hi', 'en'];
 const ASPECTS = ['9:16', '16:9'];
-const DURATIONS = [30, 60];
+const DURATIONS = [8, 30, 60]; // 8 = ek-clip test video
 
 const MODE_STYLE = {
   realistic:
@@ -527,7 +527,7 @@ function validateInput(input) {
  * @param {Object} input
  * @param {string} input.prompt            The user's story prompt (one line).
  * @param {'realistic'|'cartoon'} input.mode
- * @param {30|60} input.durationSeconds
+ * @param {8|30|60} input.durationSeconds
  * @param {'ur'|'hi'|'en'} input.language
  * @param {'9:16'|'16:9'} input.aspect
  * @param {string} [input.quality]        '720p' | '1080p' | '4K'
@@ -547,10 +547,15 @@ function buildStoryboard(input) {
   const keywords = extractKeywords(prompt);
   const keywordNote = keywords.length ? ` Story elements: ${keywords.join(', ')}.` : '';
 
-  const beatIndexes = durationSeconds === 60 ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 6, 7];
-  // 60s: 7 x 8s + 4s finale = 60s.  30s: 3 x 8s + 6s finale = 30s.
+  const beatIndexes =
+    durationSeconds === 60 ? [0, 1, 2, 3, 4, 5, 6, 7]
+    : durationSeconds === 30 ? [0, 1, 6, 7]
+    : [0]; // 8s test = sirf ek scene / ek generation
+  // 60s: 7 x 8s + 4s finale = 60s. 30s: 3 x 8s + 6s finale. 8s: 1 x 8s.
   const sceneDurations =
-    durationSeconds === 60 ? [8, 8, 8, 8, 8, 8, 8, 4] : [8, 8, 8, 6];
+    durationSeconds === 60 ? [8, 8, 8, 8, 8, 8, 8, 4]
+    : durationSeconds === 30 ? [8, 8, 8, 6]
+    : [8];
 
   const characterLock = buildCharacterLock(mode, input.character || null);
   const style = MODE_STYLE[mode];
