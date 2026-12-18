@@ -1,6 +1,6 @@
 # Abdullah AI Video Studio — Render Blueprint
 # Apply from the Render Dashboard: New → Blueprint → select this repo.
-# The service is created on the FREE plan in Demo Mode (DEMO_MODE=false).
+# The service is created on the FREE plan in real generation (DEMO_MODE=false, RAPIDAPI_KEY required).
 # No secrets are stored in this file: keys marked `sync: false` are
 # requested by Render during setup and live only in the dashboard's
 # environment variables — never in code, chat or the repo.
@@ -33,4 +33,16 @@ services:
       - key: ELEVENLABS_API_KEY
         sync: false
       - key: GOOGLE_TTS_API_KEY
+        sync: false
+      # Paid providers (hybrid): keys lagne se bhi paid auto nahi chalega —
+      # har paid video par owner ki alag ijazat backend mein lazmi hai.
+      - key: RUNWAY_API_KEY
+        sync: false
+      - key: KLING_API_KEY
+        sync: false
+      - key: LUMA_API_KEY
+        sync: false
+      - key: GOOGLE_CLOUD_PROJECT
+        sync: false
+      - key: VEO_GA_GCS_BUCKET
         sync: false
