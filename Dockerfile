@@ -8,7 +8,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       fonts-noto-core \
       fonts-dejavu-core \
       ca-certificates \
+      python3 \
+      python3-pip \
+      curl \
     && rm -rf /var/lib/apt/lists/*
+# Free local Urdu voice (Piper ur_PK-fasih) — no API key, no quota.
+RUN pip3 install --break-system-packages --no-cache-dir piper-tts \
+ && mkdir -p /app/piper \
+ && curl -fsSL -o /app/piper/ur_PK-fasih-medium.onnx \
+      https://huggingface.co/rhasspy/piper-voices/resolve/main/ur/ur_PK/fasih/medium/ur_PK-fasih-medium.onnx \
+ && curl -fsSL -o /app/piper/ur_PK-fasih-medium.onnx.json \
+      https://huggingface.co/rhasspy/piper-voices/resolve/main/ur/ur_PK/fasih/medium/ur_PK-fasih-medium.onnx.json
 
 WORKDIR /app
 

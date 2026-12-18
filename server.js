@@ -14,13 +14,14 @@ const cors = require('cors');
 const { spawn } = require('node:child_process');
 
 const { initDb, closeDb } = require('./src/db');
-const { startWorker, isDemoMode } = require('./src/jobs');
 const { detectConfiguredProvider } = require('./src/providers');
+const { startWorker, isDemoMode, resolveProvider } = require('./src/jobs');
 const generateRoutes = require('./src/routes/generate');
 const projectRoutes = require('./src/routes/projects');
 const characterRoutes = require('./src/routes/characters');
 const settingsRoutes = require('./src/routes/settings');
 const estimateRoutes = require('./src/routes/estimate');
+const dashboardRoutes = require('./src/routes/dashboard');
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -52,7 +53,8 @@ app.get('/api/health', (req, res) => {
     app: 'abdullah-ai-video-studio',
     version: VERSION,
     demoMode: isDemoMode(),
-    configuredProvider: detectConfiguredProvider(),
+    configuredProvider: resolveProvider().providerName,
+    hybridSystem: 'free-first; paid sirf owner approval se',
     ffmpegAvailable,
     uptimeSeconds: Math.round(process.uptime()),
     time: new Date().toISOString(),
@@ -64,6 +66,7 @@ app.use('/api/projects', projectRoutes);
 app.use('/api/characters', characterRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/estimate', estimateRoutes);
+app.use('/api/dashboard', dashboardRoutes);
 
 // SPA fallback: any non-API route serves the frontend index (if present).
 app.get('*', (req, res, next) => {
@@ -109,7 +112,7 @@ async function main() {
   if (isDemoMode()) {
     console.log('[info] Demo Mode is ON (DEMO_MODE=true or no provider key). Jobs will return storyboard plans, never fake videos.');
   } else {
-    console.log(`[info] Provider configured: ${detectConfiguredProvider()}`);
+    console.log(`[info] Hybrid free-first provider: ${resolveProvider().providerName} (paid kabhi automatic nahi)`);
   }
 
   const server = app.listen(PORT, HOST, () => {
