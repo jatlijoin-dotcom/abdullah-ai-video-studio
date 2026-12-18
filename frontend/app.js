@@ -76,6 +76,7 @@ function showTab(name) {
   $$('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
   if (name === 'projects') loadProjects();
   if (name === 'history') loadHistory();
+  if (name === 'dashboard') loadDashboard();
   if (name === 'characters') loadCharacters();
   if (name === 'settings') loadSettingsTab();
   if (name === 'create') loadCharacterOptions();
@@ -105,16 +106,17 @@ async function refreshHealth() {
   const homeHealth = $('#homeHealth');
   try {
     const h = await api('/api/health');
-    if (h.demoMode) {
-      badge.textContent = 'Demo Mode';
-      badge.className = 'badge badge-demo';
-      banner.className = 'banner banner-demo';
+    if (h.demoMode || h.configuredProvider === 'local-animated') {
+      badge.textContent = 'FREE Local Mode';
+      badge.className = 'badge badge-live';
+      banner.className = 'banner banner-live';
+      banner.innerHTML = '<strong>Free Local Mode.</strong> Website ke apne engine se video banegi — koi API key, quota ya card nahi, paisay $0. Reference picture animated hogi (wahi chehra har scene mein), captions + music ke saath asal MP4 milega. Generative AI clip (Veo jaisa) chahiye ho to provider key lagani hogi.';
     } else {
       badge.textContent = 'LIVE — ' + (h.configuredProvider || 'provider');
       badge.className = 'badge badge-live';
       banner.className = 'banner banner-live';
       banner.innerHTML = h.configuredProvider === 'rapidapi-runway'
-        ? '<strong>Live Mode.</strong> RapidAPI free plan connected hai (mahinay mein 5 video generations, koi card nahi laga — paisay nahi kategay). Quota khatam ho jaye to website Google Flow pack de degi, jis se Flow ke roz free credits par asli video banegi. Unlimited free kahin nahi hota.'
+        ? '<strong>Live Mode.</strong> RapidAPI free plan connected hai — mahinay mein sirf 5 generations (8s test = 1, 30s = 4, 60s = 8, yani 60s free quota se zyada hai). Koi card nahi laga, paisay nahi kategay. Quota Exceeded (HTTP 429) aaye to website wazeh message dikha kar khud free local engine se animated MP4 bana degi (generative AI nahi). Google Flow automatic fallback nahi hai — sirf manual prompts miltay hain.'
         : '<strong>Live Mode.</strong> Provider connected hai (' + esc(h.configuredProvider || '') + '). Generate se asli AI video banegi aur paise kharch honge — pehle qeemat zaroor dekhein.';
     }
     homeHealth.textContent =
@@ -142,7 +144,11 @@ function estimateTableHtml(est) {
   };
   let html = '<h2>Qeemat (verified rates)</h2>';
   html += '<p>Is video ki qeemat: <strong>$' + est.videoCostUsd + ' (PKR ' + est.videoCostPkr + ')</strong> — ' +
-    esc(est.durationSeconds) + ' second, ' + esc(est.quality) + '.</p>';
+    esc(est.durationSeconds) + ' second, ' + esc(est.quality) +
+    (est.generationsNeeded ? ', ' + esc(est.generationsNeeded) + ' generation(s)' : '') + '.</p>';
+  if (est.quota && est.quota.warning) {
+    html += '<p class="' + (est.quota.exceedsMonthlyLimit ? 'error' : 'muted') + '">' + esc(est.quota.warning) + '</p>';
+  }
   html += '<div class="table-scroll"><table><thead><tr><th>Video</th>' + quals.map((q) => '<th class="num">' + q + '</th>').join('') + '</tr></thead><tbody>';
   [8, 60].forEach((s) => {
     html += '<tr><td>' + (s === 8 ? '8s test clip' : '60s video') + '</td>' +
@@ -171,7 +177,7 @@ async function showEstimate() {
   box.innerHTML = '<p class="muted">Qeemat load ho rahi hai…</p>';
   try {
     const h = await api('/api/health').catch(() => null);
-    const prov = (h && !h.demoMode && h.configuredProvider) || 'omni';
+    const sel = ($('#providerSelect') || {}).value; const prov = (sel && sel !== 'auto') ? sel : ((h && h.configuredProvider) || 'local-animated');
     const est = await api(
       '/api/estimate?provider=' + encodeURIComponent(prov) + '&quality=' + encodeURIComponent(segValue('qualitySeg')) +
       '&durationSeconds=' + encodeURIComponent(segValue('durationSeg'))
@@ -242,6 +248,88 @@ function storyboardHtml(sb, project) {
   return html;
 }
 
+/* ---------- paid approval (har video ke liye alag ijazat) ---------- */
+let pendingApproval = null; // {jobId, projectId, token, approval}
+function showApproval(jobId, projectId, token, approval, message) {
+  pendingApproval = { jobId, projectId, token, approval };
+  const box = $('#approvalBox');
+  box.classList.remove('hidden');
+  const a = approval || {};
+  box.innerHTML = '<h2>Paid Video — Ijazat Chahiye</h2>' +
+    (message ? '<p>' + esc(message) + '</p>' : '') +
+    '<p>Provider: <strong>' + esc(a.providerLabel || a.provider || '') + '</strong><br>' +
+    'Model: <code>' + esc(a.model || '') + '</code><br>' +
+    'Duration: ' + esc(a.durationSeconds) + ' second<br>Quality: ' + esc(a.quality) + '<br>' +
+    'Qeemat: <strong>' + esc(a.costDisplay || 'Not Available') + '</strong></p>' +
+    '<p class="muted">Jab tak aap Approve nahi karengay, koi paid API request nahi jayegi. ' +
+    'Ye ijazat sirf is ek video ke liye hai; agli paid video par dobara ijazat mangi jayegi.</p>' +
+    '<div class="actions">' +
+    '<button type="button" class="btn btn-primary" id="approvePaidBtn">Approve &amp; Generate Paid Video</button>' +
+    '<button type="button" class="btn btn-secondary" id="cancelPaidBtn">Cancel — No Money Deducted</button>' +
+    '<button type="button" class="btn btn-secondary" id="freeLocalBtn">Free Local Engine use karein ($0)</button>' +
+    '</div>';
+  $('#approvePaidBtn').addEventListener('click', async () => {
+    try {
+      const r = await api('/api/jobs/' + encodeURIComponent(jobId) + '/approve-paid',
+        { method: 'POST', body: JSON.stringify({ approvalToken: pendingApproval.token }) });
+      box.innerHTML = '<p class="success">' + esc(r.message) + '</p>';
+      setJobBox('Paid video ban rahi hai…', 5, r.message);
+      pollJob(jobId, projectId);
+    } catch (e) { showCreateError('Approve nahi hua: ' + e.message); }
+  });
+  $('#cancelPaidBtn').addEventListener('click', async () => {
+    try {
+      const r = await api('/api/jobs/' + encodeURIComponent(jobId) + '/cancel-paid',
+        { method: 'POST', body: JSON.stringify({ approvalToken: pendingApproval.token }) });
+      box.innerHTML = '<p>' + esc(r.message) + '</p>';
+      setJobBox('Cancel — No Money Deducted', 0, r.message);
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    } catch (e) { showCreateError('Cancel nahi hua: ' + e.message); }
+  });
+  $('#freeLocalBtn').addEventListener('click', async () => {
+    try {
+      const r = await api('/api/jobs/' + encodeURIComponent(jobId) + '/use-free-local',
+        { method: 'POST', body: JSON.stringify({ approvalToken: pendingApproval.token }) });
+      box.innerHTML = '<p>' + esc(r.message) + '</p>';
+      setJobBox('Free local video ban rahi hai…', 5, r.message);
+      pollJob(jobId, projectId);
+    } catch (e) { showCreateError('Free local start nahi hua: ' + e.message); }
+  });
+}
+
+/* ---------- hybrid dashboard ---------- */
+async function loadDashboard() {
+  const box = $('#dashboardBox');
+  try {
+    const d = await api('/api/dashboard');
+    const prov = (x) => '<div class="list-item"><h3>' + esc(x.label) + '</h3>' +
+      '<p class="meta">Model: ' + esc(x.model) + '<br>Configured: ' + (x.configured ? 'Yes' : 'No') +
+      (x.tier === 'free' ? '<br>Remaining Free Credits: <strong>' + esc(x.remainingFreeCredits) + '</strong>' +
+        (x.monthlyLimit ? ' (limit ' + x.monthlyLimit + '/month, is website se used ' + x.usedThisMonthOnThisWebsite + ')' : '') +
+        '<br><span class="muted">' + esc(x.remainingNote || '') + '</span>'
+        : '<br>Paid — approval required: Yes<br><span class="muted">' + esc(x.costNote || '') + '</span>') +
+      '</p></div>';
+    box.innerHTML =
+      '<div class="card"><h2>Summary</h2><p>' + esc(d.system) + '<br>' +
+      'Total Videos Generated: <strong>' + d.totalVideosGenerated + '</strong><br>' +
+      'Failed Generations: <strong>' + d.failedGenerations + '</strong><br>' +
+      'Awaiting Paid Approval: <strong>' + d.awaitingPaidApproval + '</strong><br>' +
+      'Estimated Video Cost: 8s ' + esc(d.estimatedVideoCost['8s']) + ' · 30s ' + esc(d.estimatedVideoCost['30s']) +
+      ' · 60s ' + esc(d.estimatedVideoCost['60s']) + '<br>' +
+      '<span class="muted">Google Flow: ' + esc(d.googleFlow.note) + '</span></p></div>' +
+      '<h2>Free Providers Status</h2>' + (d.freeProviders || []).map(prov).join('') +
+      '<h2>Paid Providers Status</h2>' + (d.paidProviders || []).map(prov).join('') +
+      '<h2>Video Generation History</h2>' +
+      ((d.history || []).map((h) => '<div class="list-item"><p>' + statusPill(h.status) + ' <strong>' +
+        esc(h.title || h.jobId) + '</strong></p><p class="meta">' + esc(h.durationSeconds) + 's · ' +
+        esc(h.quality) + ' · provider: ' + esc(h.providerUsed || '—') + ' · ' + fmtDate(h.createdAt) +
+        (h.error ? '<br>Error: ' + esc(h.error) : '') + '</p></div>').join('') ||
+        '<p class="muted">Abhi koi history nahi hai.</p>');
+  } catch (e) {
+    box.innerHTML = '<p class="error">Dashboard nahi mila: ' + esc(e.message) + '</p>';
+  }
+}
+
 /* ---------- generate + poll ---------- */
 let pollTimer = null;
 
@@ -284,7 +372,14 @@ function pollJob(jobId, projectId) {
       const r = await api('/api/jobs/' + encodeURIComponent(jobId));
       const job = r.job;
       setJobBox('Status: ' + job.status, job.progress || 0, job.currentStep || '');
-      if (job.status === 'demo_complete' || job.status === 'complete') {
+      if (job.status === 'awaiting_paid_approval') {
+        clearInterval(pollTimer); pollTimer = null;
+        setJobBox('Free quota khatam — paid ijazat chahiye', job.progress || 0, job.currentStep || '');
+        showApproval(jobId, projectId, r.approvalToken, r.approval, job.error || '');
+      } else if (job.status === 'cancelled') {
+        clearInterval(pollTimer); pollTimer = null;
+        setJobBox('Cancel — No Money Deducted', 0, job.currentStep || '');
+      } else if (job.status === 'demo_complete' || job.status === 'complete') {
         clearInterval(pollTimer);
         pollTimer = null;
         setJobBox('Complete: ' + job.status, 100, job.currentStep || 'Tayyar hai');
@@ -327,13 +422,20 @@ async function generate() {
     voiceover: $('#voiceoverToggle').checked,
     music: $('#musicToggle').checked,
     characterId,
+    provider: ($('#providerSelect') || {}).value || 'auto',
   };
   try {
     const res = await api('/api/generate', { method: 'POST', body: JSON.stringify(body) });
+    if (res.approvalRequired) {
+      setJobBox('Paid ijazat chahiye — abhi koi paisa nahi kata', 0, res.message || '');
+      showApproval(res.jobId, res.projectId, res.approvalToken, res.approval, res.message);
+      return;
+    }
     if (res.demo) {
       setJobBox('Demo Mode — storyboard plan ban raha hai…', 5, res.message || '');
     } else {
-      setJobBox('Job queued — provider: ' + (res.providerName || ''), 5, res.message || '');
+      setJobBox('Job queued — provider: ' + (res.providerName || ''), 5,
+        (res.quotaWarning ? res.quotaWarning + ' ' : '') + (res.message || ''));
     }
     pollJob(res.jobId, res.projectId);
   } catch (e) {
@@ -514,7 +616,8 @@ async function loadSettingsTab() {
     const s = res.settings || {};
     defaultsEl.innerHTML =
       'Demo Mode: <strong>' + (res.demoMode ? 'ON' : 'OFF') + '</strong><br>' +
-      'Default provider: ' + esc(s.provider || 'omni') + '<br>' +
+      'Default provider (effective, configured): <strong>' + esc(res.effectiveProvider || s.provider || 'local-animated') + '</strong><br>' +
+      'Configured providers: ' + esc((res.configuredProviders || []).join(', ') || 'local-animated') + '<br>' +
       'Default mode: ' + esc(s.default_mode || 'cartoon') + '<br>' +
       'Default duration: ' + esc(s.default_duration_seconds || '60') + 's<br>' +
       'Default aspect: ' + esc(s.default_aspect || '9:16') + '<br>' +
@@ -558,6 +661,7 @@ function init() {
   $('#generateBtn').addEventListener('click', generate);
   $('#projectsRefreshBtn').addEventListener('click', loadProjects);
   $('#historyRefreshBtn').addEventListener('click', loadHistory);
+  const dashBtn = $('#dashboardRefreshBtn'); if (dashBtn) dashBtn.addEventListener('click', loadDashboard);
   $('#homeTestBtn').addEventListener('click', refreshHealth);
   $('#testConnectionBtn').addEventListener('click', testConnection);
   $('#abdullahRealisticBtn').addEventListener('click', () => fillAbdullah('realistic'));

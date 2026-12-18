@@ -36,7 +36,7 @@
     <ul class="features">
       <li><strong>2 modes:</strong> 3D Cartoon aur Realistic Cinematic</li>
       <li><strong>3 zubanein:</strong> Urdu, Hindi, English (narration + dialogue)</li>
-      <li><strong>30 ya 60 second</strong> video — 9:16 (Shorts) ya 16:9</li>
+      <li><strong>8 second Test, 30 ya 60 second</strong> video — 9:16 (Shorts) ya 16:9. RapidAPI free plan mein 8s = 1 generation, 30s = 4, 60s = 8 (mahinay ki limit sirf 5).</li>
       <li><strong>Character Lock:</strong> Abdullah har scene mein aik jaisa dikhta hai — wahi chehra, baal, daadhi, kala Levi's hoodie, neeli jeans, blue-grey sneakers</li>
       <li><strong>Alag awaazein:</strong> har character ki apni AI voice — dialogue narration se alag hota hai</li>
       <li><strong>Subtitles + music:</strong> Roman Urdu captions aur background music</li>
@@ -94,6 +94,7 @@
       <fieldset class="field">
         <legend>Duration</legend>
         <div class="seg" id="durationSeg">
+          <button type="button" data-value="8" class="seg-btn">8 second Test</button>
           <button type="button" data-value="30" class="seg-btn">30 second</button>
           <button type="button" data-value="60" class="seg-btn active">60 second</button>
         </div>
@@ -127,6 +128,21 @@
       </fieldset>
 
       <fieldset class="field">
+        <legend>Provider (Free pehle)</legend>
+        <select id="providerSelect" class="input">
+          <option value="auto">Auto — Free Providers First ($0)</option>
+          <option value="rapidapi-runway">Free: RapidAPI Runway (5/month quota)</option>
+          <option value="local-animated">Free: Local Engine (animated picture, $0)</option>
+          <option value="omni">Paid: Gemini Omni — ijazat lazmi</option>
+          <option value="veo-ga">Paid: Google Veo — ijazat lazmi</option>
+          <option value="runway">Paid: Runway — ijazat lazmi</option>
+          <option value="kling">Paid: Kling — ijazat lazmi</option>
+          <option value="luma">Paid: Luma — ijazat lazmi</option>
+        </select>
+        <span class="hint">Paid provider kabhi khud nahi chalega. Qeemat dikha kar Approve manga jayega; Cancel par koi paisa nahi katega.</span>
+      </fieldset>
+
+      <fieldset class="field">
         <legend>Character</legend>
         <select id="characterSelect" class="input">
           <option value="">Koi character nahi (default Abdullah)</option>
@@ -152,6 +168,7 @@
     </div>
 
     <div id="estimateBox" class="card hidden" aria-live="polite"></div>
+    <div id="approvalBox" class="card hidden" aria-live="polite"></div>
     <div id="createError" class="error hidden" role="alert"></div>
 
     <div id="jobBox" class="card hidden" aria-live="polite">
@@ -231,6 +248,14 @@
     <div id="charactersList" class="list">Load ho raha hai…</div>
   </section>
 
+  <!-- ================= DASHBOARD ================= -->
+  <section id="tab-dashboard" class="panel" aria-label="Hybrid Dashboard">
+    <h1>Hybrid Dashboard</h1>
+    <p class="muted">Free Providers pehle — Paid sirf aap ki ijazat se, har video ke liye alag.</p>
+    <p><button id="dashboardRefreshBtn" class="btn btn-secondary" type="button">Refresh karein</button></p>
+    <div id="dashboardBox" class="list">Load ho raha hai…</div>
+  </section>
+
   <!-- ================= HISTORY ================= -->
   <section id="tab-history" class="panel" aria-label="History">
     <h1>History (Jobs)</h1>
@@ -279,6 +304,7 @@
   <button type="button" class="tab-btn" data-tab="create">Create</button>
   <button type="button" class="tab-btn" data-tab="projects">Projects</button>
   <button type="button" class="tab-btn" data-tab="characters">Characters</button>
+  <button type="button" class="tab-btn" data-tab="dashboard">Dashboard</button>
   <button type="button" class="tab-btn" data-tab="history">History</button>
   <button type="button" class="tab-btn" data-tab="settings">Settings</button>
 </nav>
