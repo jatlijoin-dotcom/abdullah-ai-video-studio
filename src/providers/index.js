@@ -28,6 +28,7 @@ const { RapidApiRunwayProvider } = require('./rapidapi-runway');
 const { LocalAnimatedProvider } = require('./local-animated');
 const { FreeAiImageProvider } = require('./free-ai-image');
 const { HfZeroGpuProvider } = require('./hf-zerogpu');
+const { FreeMovingVideoProvider } = require('./free-moving-video');
 const { ProviderError } = require('./base');
 
 const CLASSES = {
@@ -39,6 +40,7 @@ const CLASSES = {
   'rapidapi-runway': RapidApiRunwayProvider,
   'free-ai-image': FreeAiImageProvider,
   'hf-zerogpu': HfZeroGpuProvider,
+  'free-moving-video': FreeMovingVideoProvider,
   'local-animated': LocalAnimatedProvider,
 };
 
@@ -185,6 +187,24 @@ const CAPABILITIES = {
     ratePerSecond: { '720p': 0, '1080p': 0, '4K': 0, '360p': 0 },
     generativeVideo: true,
   },
+  'free-moving-video': {
+    name: 'free-moving-video',
+    label: 'Free Moving AI Video — LTX-Video (asli motion, $0)',
+    model: 'LTX-Video distilled, official Lightricks HF ZeroGPU Space',
+    maxClipSeconds: 8,
+    supportsReferenceImage: false,
+    referenceImageNote: 'Character lock prompt description se hota hai; reference chehra exact nahi hota.',
+    supportsAudio: false,
+    native4K: false,
+    qualityNote: 'ASLI generative motion hai (chalna, chehra, camera), slideshow nahi. Chhota free model hai, quality Veo/Wan se kam; 8s = 2 shots jor kar.',
+    envKey: 'none (optional HF_TOKEN zyada quota ke liye)',
+    signupUrl: 'https://huggingface.co/spaces/Lightricks/ltx-video-distilled',
+    pricingUrl: null,
+    docsUrl: 'https://huggingface.co/spaces/Lightricks/ltx-video-distilled',
+    costNote: 'Bilkul free, koi key/card nahi. Anonymous ZeroGPU quota shared hai, kabhi retry lagta hai; quota khatam ho to asal error, paisay nahi kategay.',
+    ratePerSecond: { '720p': 0, '1080p': 0, '4K': 0, '360p': 0 },
+    generativeVideo: true,
+  },
   'free-ai-image': {
     name: 'free-ai-image',
     label: 'Free AI Visual (Pollinations Classic, no key)',
@@ -258,6 +278,8 @@ function isConfigured(name) {
       return Boolean(process.env.RAPIDAPI_KEY);
     case 'hf-zerogpu':
       return Boolean(process.env.HF_TOKEN);
+    case 'free-moving-video':
+      return true; // LTX-Video free ZeroGPU Space: no key needed
     case 'free-ai-image':
       return true; // Pollinations Classic: no key needed
     case 'local-animated':
@@ -267,7 +289,7 @@ function isConfigured(name) {
   }
 }
 
-const PROVIDER_ORDER = ['rapidapi-runway', 'hf-zerogpu', 'free-ai-image', 'omni', 'veo-ga', 'runway', 'kling', 'luma', 'local-animated'];
+const PROVIDER_ORDER = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video', 'free-ai-image', 'omni', 'veo-ga', 'runway', 'kling', 'luma', 'local-animated'];
 
 /** Sirf woh providers jin ki key asal mein set hai (local-animated hamesha). */
 function configuredProviders() {
