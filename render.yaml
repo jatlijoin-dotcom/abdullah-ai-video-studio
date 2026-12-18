@@ -28,6 +28,9 @@ services:
       # applied. Leave them empty until she approves real generation.
       - key: RAPIDAPI_KEY
         sync: false
+      # Free asli generative video: HF free account ka token (card nahi)
+      - key: HF_TOKEN
+        sync: false
       - key: GOOGLE_GEMINI_API_KEY
         sync: false
       - key: ELEVENLABS_API_KEY
