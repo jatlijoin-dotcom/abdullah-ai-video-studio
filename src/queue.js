@@ -109,7 +109,8 @@ function failJob(id, error) {
   const job = getJob(id);
   if (!job) return { job: null, willRetry: false };
   const message = error instanceof Error ? error.message : String(error);
-  if (job.retries < MAX_RETRIES) {
+  const nonRetryable = /\b429\b|quota|exceeded the monthly/i.test(message);
+  if (!nonRetryable && job.retries < MAX_RETRIES) {
     const next = updateJob(id, {
       status: 'queued',
       error: message,

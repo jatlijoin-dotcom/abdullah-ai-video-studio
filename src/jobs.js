@@ -60,6 +60,61 @@ function resolveProvider() {
   return { demo: false, providerName: name };
 }
 
+function isQuotaError(err) {
+  return /\b429\b|quota|exceeded the monthly|insufficient.*credit/i.test(
+    String((err && err.message) || err || '')
+  );
+}
+
+function flowPackLines(project) {
+  const scenes = project.storyboard.scenes;
+  const lines = [];
+  lines.push('## Google Flow pack — asli video yahan se banegi (ChatGPT ki salah, 18 Dec 2026)');
+  lines.push('');
+  lines.push('Unlimited free AI video kahin nahi milti — har clip ka kharcha hota hai.');
+  lines.push('Sab se behtar free rasta Google Flow hai: roz 50 credits/Gmail, Veo 3.1-Lite');
+  lines.push('8s clip = 10 credits, yani roz 5 clips/Gmail. Is project ke ' + scenes.length +
+    ' scenes = ' + scenes.length * 10 + ' credits.');
+  lines.push('');
+  lines.push('Har scene ke liye: Flow mein reference picture ingredient add karo,');
+  lines.push('Veo 3.1-Lite, 9:16, 8s chuno, neechay wala prompt paste karo, clip bantay');
+  lines.push('hi save/download kar lo. Dressing har clip mein bilkul same rakho.');
+  lines.push('Ek clip mein sirf ek banda bolay, Urdu lafz pooray aur sahi, galat lafz');
+  lines.push('wala clip reject kar do. Chehra har clip mein check karo.');
+  lines.push('');
+  for (const s of scenes) {
+    const dlg = (s.dialogue || [])[0];
+    lines.push('### Flow Scene ' + (s.index + 1) + ' — copy-paste prompt');
+    lines.push('');
+    lines.push('```');
+    lines.push('Vertical 9:16, 8 seconds, realistic cinematic, natural light. ' +
+      project.storyboard.characterLock);
+    lines.push('Setting: ' + s.setting + '. Action: ' + s.action +
+      '. Camera: ' + s.cameraMovement + '.');
+    if (dlg) {
+      lines.push('Only ' + dlg.character + ' speaks, in clear Pakistani Urdu, ' +
+        'exactly these words, nothing extra: "' + dlg.line + '"');
+    } else {
+      lines.push('No dialogue in this clip, ambient sound only.');
+    }
+    lines.push('Same face, same clothes in every clip. No text, no watermark, no logo.');
+    lines.push('```');
+    lines.push('');
+  }
+  lines.push('## Urdu narration (alag se record/TTS karo, phir clips par lagao)');
+  lines.push('');
+  for (const s of scenes) lines.push('- Scene ' + (s.index + 1) + ': ' + s.narration);
+  lines.push('');
+  lines.push('## Assembly checklist');
+  lines.push('');
+  lines.push('1. Clips tartib se joro, pehlay 1-2s mein sab se strong moment + bara text.');
+  lines.push('2. Urdu subtitles bilkul wohi lafz jo bolay gaye, screen ke andar.');
+  lines.push('3. Music halka, awaaz ke neechay. Export 1080x1920, 30fps, MP4.');
+  lines.push('4. Upload se pehle SAR 1:1 / DAR 9:16 check, phir 22:09 PKT Public.');
+  lines.push('');
+  return lines;
+}
+
 function demoPlanMarkdown(project, providerInfo) {
   const lines = [];
   lines.push(`# ${project.title} — Demo Plan (NOT a video)`);
@@ -97,6 +152,7 @@ function demoPlanMarkdown(project, providerInfo) {
     lines.push(`- **Negative prompt:** ${s.negativePrompt}`);
     lines.push('');
   }
+  lines.push(...flowPackLines(project));
   lines.push('## How to generate the real video');
   lines.push('');
   lines.push('1. Get an API key for one provider (Google AI Studio for Gemini Omni Flash is the cheapest start — get a Gemini API key, enable billing, and check the cost estimate at GET /api/estimate first).');
@@ -107,10 +163,12 @@ function demoPlanMarkdown(project, providerInfo) {
   return lines.join('\n');
 }
 
-async function runDemoJob(job, project) {
+async function runDemoJob(job, project, reasonOverride) {
   const dir = projectDir(project.id);
   const planPath = path.join(dir, 'demo-plan.md');
-  const providerInfo = resolveProvider();
+  const providerInfo = reasonOverride
+    ? { demo: true, reason: reasonOverride }
+    : resolveProvider();
   fs.writeFileSync(planPath, demoPlanMarkdown(project, providerInfo), 'utf8');
   updateProject(project.id, {
     status: 'demo',
@@ -125,7 +183,7 @@ async function runDemoJob(job, project) {
 function referenceImageFor(providerName, character) {
   if (!character) return null;
   const localPath = character.image_path;
-  if (providerName === 'omni' || providerName === 'veo-ga' || providerName === 'runway') return localPath;
+  if (['omni', 'veo-ga', 'runway', 'rapidapi-runway'].includes(providerName)) return localPath;
   // Kling / Luma: only a public URL works; local files are skipped honestly.
   if (/^https?:\/\//i.test(localPath)) return localPath;
   return null;
@@ -309,6 +367,17 @@ async function processJob(jobId) {
       queue.updateProgress(job.id, 50, 'no provider configured — falling back to demo mode');
       return await runDemoJob(job, project);
     }
+    if (isQuotaError(err)) {
+      // Quota khatam: retry se kuch nahi hoga, waqt zaya hoga. Seedha
+      // Flow pack do taake video Flow ke roz free credits se ban sakay.
+      queue.updateProgress(job.id, 50, 'provider quota khatam — Flow pack tayyar ho raha hai');
+      return await runDemoJob(
+        job,
+        project,
+        'provider ka free quota khatam ho gaya hai (HTTP 429). Paisay nahi katay. ' +
+          'Nechay Google Flow pack hai — usi se asli video banegi.'
+      );
+    }
     const { willRetry } = queue.failJob(job.id, err);
     if (willRetry) {
       // Re-raise so the worker loop logs it; the job is already re-queued.
@@ -349,4 +418,4 @@ function startWorker({ pollMs = 5000 } = {}) {
   };
 }
 
-module.exports = { processJob, startWorker, isDemoMode, resolveProvider };
+module.exports = { processJob, startWorker, isDemoMode, resolveProvider, isQuotaError, flowPackLines };
