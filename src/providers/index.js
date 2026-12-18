@@ -22,6 +22,7 @@ const { VeoGaProvider } = require('./veo-ga');
 const { RunwayProvider } = require('./runway');
 const { KlingProvider } = require('./kling');
 const { LumaProvider } = require('./luma');
+const { RapidApiProvider } = require('./rapidapi');
 const { ProviderError } = require('./base');
 
 const CLASSES = {
@@ -30,6 +31,7 @@ const CLASSES = {
   runway: RunwayProvider,
   kling: KlingProvider,
   luma: LumaProvider,
+    'rapidapi-runway': RapidApiProvider,
 };
 
 /** Approximate PKR/USD rate used in estimates — labelled approximate everywhere. */
@@ -136,6 +138,24 @@ const CAPABILITIES = {
   },
 };
 
+CAPABILITIES['rapidapi-runway'] = {
+  name: 'rapidapi-runway',
+  label: 'Runway via RapidAPI',
+  model: 'gen3 (RapidAPI RunwayML)',
+  maxClipSeconds: 10,
+  supportsReferenceImage: true,
+  referenceImageNote: 'Reference image must be a PUBLIC image URL - a local file is not accepted by RapidAPI.',
+  supportsAudio: false,
+  native4K: false,
+  qualityNote: 'Generates up to 1344x768 via RapidAPI; 1080p/4K are FFmpeg upscales (labelled as upscaled).',
+  envKey: 'RAPIDAPI_KEY',
+  signupUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml',
+  pricingUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml/pricing',
+  docsUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml',
+  costNote: 'RapidAPI subscription based; Basic free plan includes 5 video generations/month. Overage is billed per RapidAPI plan.',
+  ratePerSecond: null,
+};
+
 function listProviders() {
   return Object.entries(CAPABILITIES).map(([name, info]) => ({
     name,
@@ -166,13 +186,15 @@ function isConfigured(name) {
       return Boolean(process.env.KLING_API_KEY);
     case 'luma':
       return Boolean(process.env.LUMA_API_KEY);
+    case 'rapidapi-runway':
+      return Boolean(process.env.RAPIDAPI_KEY);
     default:
       return false;
   }
 }
 
 function detectConfiguredProvider() {
-  const order = ['omni', 'veo-ga', 'runway', 'kling', 'luma'];
+  const order = ['rapidapi-runway', 'omni', 'veo-ga', 'runway', 'kling', 'luma'];
   for (const name of order) {
     if (isConfigured(name)) return name;
   }
@@ -207,6 +229,9 @@ function billedSeconds(provider, durations, hasReferenceImage = false) {
       return durations.reduce((a, b) => a + b, 0);
     case 'luma':
       return durations.reduce((a, d) => a + (d <= 5 ? 5 : 9), 0);
+    case 'rapidapi-runway':
+      // RapidAPI RunwayML: 5s or 10s clips.
+      return durations.reduce((a, d) => a + (d <= 5 ? 5 : 10), 0);
     default:
       return durations.reduce((a, b) => a + b, 0);
   }
