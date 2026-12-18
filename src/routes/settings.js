@@ -9,7 +9,7 @@
  */
 const express = require('express');
 const { initDb, nowIso } = require('../db');
-const { listProviders } = require('../providers');
+const { listProviders, isConfigured, resolveEffectiveProvider, configuredProviders } = require('../providers');
 const { isDemoMode } = require('../jobs');
 
 const router = express.Router();
@@ -33,11 +33,19 @@ router.get('/', (req, res) => {
   const rows = db.prepare('SELECT key, value FROM settings').all();
   const settings = {};
   for (const r of rows) settings[r.key] = r.value;
+  const storedProvider = settings.provider || null;
+  const effectiveProvider = resolveEffectiveProvider(storedProvider);
   res.json({
-    settings,
+    settings: { ...settings, provider: effectiveProvider },
+    storedProvider,
+    effectiveProvider,
+    configuredProviders: configuredProviders(),
     demoMode: isDemoMode(),
     providers: listProviders(),
-    note: 'API keys are set in the server .env file only and are never returned by this API.',
+    effectiveProvider: resolveEffectiveProvider(settings.provider || null),
+    configuredProviders: configuredProviders(),
+    note: 'API keys are set in the server .env file only and are never returned by this API. ' +
+      'Default provider hamesha configured provider hota hai; ghair-configured provider default nahi ban sakta.',
   });
 });
 
@@ -56,11 +64,18 @@ router.post('/', express.json(), (req, res) => {
       });
     }
   }
-  if (body.provider && !['omni', 'veo-ga', 'runway', 'kling', 'luma'].includes(body.provider)) {
-    return res.status(400).json({ error: 'provider must be one of: omni, veo-ga, runway, kling, luma.' });
+  const ALL_PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma', 'rapidapi-runway', 'local-animated'];
+  if (body.provider && !ALL_PROVIDERS.includes(body.provider)) {
+    return res.status(400).json({ error: `provider must be one of: ${ALL_PROVIDERS.join(', ')}.` });
   }
-  if (body.default_duration_seconds && !['30', '60'].includes(String(body.default_duration_seconds))) {
-    return res.status(400).json({ error: 'default_duration_seconds must be 30 or 60.' });
+  if (body.provider && !isConfigured(body.provider)) {
+    return res.status(400).json({
+      error: `Provider "${body.provider}" configured nahi hai (us ki API key server env mein set nahi), ` +
+        'is liye woh default nahi ban sakta. Configured providers: ' + configuredProviders().join(', ') + '.',
+    });
+  }
+  if (body.default_duration_seconds && !['8', '30', '60'].includes(String(body.default_duration_seconds))) {
+    return res.status(400).json({ error: 'default_duration_seconds must be 8, 30 or 60.' });
   }
   if (body.default_mode && !['realistic', 'cartoon'].includes(body.default_mode)) {
     return res.status(400).json({ error: 'default_mode must be realistic or cartoon.' });

@@ -21,11 +21,14 @@ const {
   estimateCost,
   estimateCostForSeconds,
   CAPABILITIES,
+  quotaInfo,
+  generationsNeeded,
+  resolveEffectiveProvider,
 } = require('../providers');
 
 const router = express.Router();
 
-const PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma', 'rapidapi-runway'];
+const PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma', 'rapidapi-runway', 'local-animated'];
 const QUALITIES = ['720p', '1080p', '4K'];
 
 /** Verified 2026-11-22 from the official Gemini API pricing page. */
@@ -60,7 +63,8 @@ const BREAKDOWN_COMBOS = [
 ];
 
 router.get('/', (req, res) => {
-  const provider = String(req.query.provider || 'omni').toLowerCase();
+  // Default kabhi ghair-configured omni nahi — effective provider lo.
+  const provider = String(req.query.provider || resolveEffectiveProvider()).toLowerCase();
   const quality = String(req.query.quality || '720p');
   const durationSeconds = Number(req.query.durationSeconds || 60);
   const hasReferenceImage =
@@ -74,8 +78,8 @@ router.get('/', (req, res) => {
   if (!QUALITIES.includes(quality)) {
     return res.status(400).json({ error: 'quality must be one of: 720p, 1080p, 4K' });
   }
-  if (![30, 60].includes(durationSeconds)) {
-    return res.status(400).json({ error: 'durationSeconds must be 30 or 60' });
+  if (![8, 30, 60].includes(durationSeconds)) {
+    return res.status(400).json({ error: 'durationSeconds must be 8, 30 or 60' });
   }
 
   const base = estimateCost({ provider, quality, durationSeconds, hasReferenceImage });
@@ -85,8 +89,16 @@ router.get('/', (req, res) => {
     estimateCostForSeconds({ provider, quality: q, seconds, hasReferenceImage })
   );
 
+  const hybrid = require('../hybrid');
   res.json({
     ...base,
+    tier: hybrid.isPaidProvider(provider) ? 'paid' : 'free',
+    approvalRequired: hybrid.isPaidProvider(provider),
+    approvalNote: hybrid.isPaidProvider(provider) ? 'Paid provider: har video se pehle owner ki alag ijazat lazmi hai. Baghair Approve koi paid request nahi jayegi.' : 'Free provider: $0, paid ijazat ki zaroorat nahi.',
+    generationsNeeded: require('../providers').generationsNeeded(durationSeconds),
+    quota: require('../providers').quotaInfo(provider, durationSeconds),
+    generationsNeeded: generationsNeeded(durationSeconds),
+    quota: quotaInfo(provider, durationSeconds),
     // Which model this estimate is for (Omni: the verified current model).
     model: provider === 'omni' ? OMNI_MODEL : cap ? cap.model : provider,
     modelNote:
