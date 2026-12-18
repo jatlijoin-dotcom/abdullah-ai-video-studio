@@ -39,6 +39,7 @@
 const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
+const { spawn } = require('node:child_process');
 const { runFfmpeg } = require('./ffmpeg');
 const { DEFAULT_VOICES } = require('./storyboard');
 
@@ -46,10 +47,70 @@ const { DEFAULT_VOICES } = require('./storyboard');
 // Default voices live in storyboard.js (single source of truth).
 const TTS_LANG = { ur: 'ur-IN', hi: 'hi-IN', en: 'en-US' };
 
+// Piper local Urdu voice (free, no key/quota). Roman Urdu lines ko pehle
+// Urdu script mein badla jata hai warna model lafz bigaad deta hai.
+const URDU_SCRIPT = {
+  'Ruko! Ye kahani aap ko end tak baandh kar rakhegi.': 'رکو! یہ کہانی آپ کو آخر تک باندھ کر رکھے گی۔',
+  'Ek aisi kahani, jo aap kabhi nahi bhoolenge.': 'ایک ایسی کہانی، جو آپ کبھی نہیں بھولیں گے۔',
+  'Ek din, Abdullah ek naye safar par nikla.': 'ایک دن، عبداللہ ایک نئے سفر پر نکلا۔',
+  'Gaon mein ek bahadur ladka rehta tha — Abdullah.': 'گاؤں میں ایک بہادر لڑکا رہتا تھا، عبداللہ۔',
+  'Rasta mushkil tha, lekin us ne himmat nahi haari.': 'راستہ مشکل تھا، لیکن اس نے ہمت نہیں ہاری۔',
+  'Aage badhte hue, use ek ajeeb si awaaz sunai di.': 'آگے بڑھتے ہوئے، اسے ایک عجیب سی آواز سنائی دی۔',
+  'Achanak, us ke saamne ek bada khatra aa gaya.': 'اچانک، اس کے سامنے ایک بڑا خطرہ آ گیا۔',
+  'Tabhi sab kuch badal gaya — mushkil us ke saamne thi.': 'تبھی سب کچھ بدل گیا، مشکل اس کے سامنے تھی۔',
+  'Abdullah darr gaya, lekin us ne peeche hatne se inkaar kar diya.': 'عبداللہ ڈر گیا، لیکن اس نے پیچھے ہٹنے سے انکار کر دیا۔',
+  'Mushkil lamha tha, magar us ka dil mazboot tha.': 'مشکل لمحہ تھا، مگر اس کا دل مضبوط تھا۔',
+  'Phir us ne ek aisi himmat dikhai ke sab hairan reh gaye.': 'پھر اس نے ایک ایسی ہمت دکھائی کہ سب حیران رہ گئے۔',
+  'Us lamhe mein, us ne faisla kar liya — ab peeche nahi hatna.': 'اس لمحے میں، اس نے فیصلہ کر لیا، اب پیچھے نہیں ہٹنا۔',
+  'Aur phir, Abdullah ne woh kar dikhaya jo koi soch bhi nahi sakta tha!': 'اور پھر، عبداللہ نے وہ کر دکھایا جو کوئی سوچ بھی نہیں سکتا تھا!',
+  'Aakhir mein, us ki bahaduri ne sab kuch badal diya.': 'آخر میں، اس کی بہادری نے سب کچھ بدل دیا۔',
+  'Moral: sachhi bahaduri dil mein hoti hai, taqat mein nahi.': 'سبق: سچی بہادری دل میں ہوتی ہے، طاقت میں نہیں۔',
+  'Agar kahani pasand aayi to like karein aur subscribe karein — Abdullah Ki Duniya.': 'اگر کہانی پسند آئی تو لائک کریں اور سبسکرائب کریں، عبداللہ کی دنیا۔',
+  'Aaj ka din meri zindagi badal dega!': 'آج کا دن میری زندگی بدل دے گا!',
+  'Beta, sambhal kar jana, main dua karoon ga.': 'بیٹا، سنبھال کر جانا، میں دعا کروں گا۔',
+  'Beta, gaon ke log tum par fakhar karte hain.': 'بیٹا، گاؤں کے لوگ تم پر فخر کرتے ہیں۔',
+  'Abbu, aap ki dua saath hai to kuch mushkil nahi.': 'ابو، آپ کی دعا ساتھ ہے تو کچھ مشکل نہیں۔',
+  'Rasta mushkil hai, lekin main rukoon ga nahi.': 'راستہ مشکل ہے، لیکن میں رکوں گا نہیں۔',
+  'Himmat mat haarna, beta, main tumhare saath hoon.': 'ہمت مت ہارنا، بیٹا، میں تمہارے ساتھ ہوں۔',
+  'Ye kya hai? Aage khatra hai!': 'یہ کیا ہے؟ آگے خطرہ ہے!',
+  'Beta, peeche hat jao, ye khatarnak hai!': 'بیٹا، پیچھے ہٹ جاؤ، یہ خطرناک ہے!',
+  'Main darr raha hoon, lekin Abbu ko akela nahi chhod sakta.': 'میں ڈر رہا ہوں، لیکن ابو کو اکیلا نہیں چھوڑ سکتا۔',
+  'Beta, main yahin hoon, himmat rakho!': 'بیٹا، میں یہیں ہوں، ہمت رکھو!',
+  'Ab bas! Ab main peeche nahi hatoon ga.': 'اب بس! اب میں پیچھے نہیں ہٹوں گا۔',
+  'Shabash beta, mujhe tum par fakhar hai.': 'شاباش بیٹا، مجھے تم پر فخر ہے۔',
+  'Abbu, main aa gaya! Aap ko kuch nahi hoga!': 'ابو، میں آ گیا! آپ کو کچھ نہیں ہوگا!',
+  'Beta, tum ne kar dikhaya, tum bahadur ho!': 'بیٹا، تم نے کر دکھایا، تم بہادر ہو!',
+  'Mera beta mera fakhar hai.': 'میرا بیٹا میرا فخر ہے۔',
+  'Maa baap ki dua hi sab se badi taqat hai.': 'ماں باپ کی دعا ہی سب سے بڑی طاقت ہے۔',
+};
+function piperModel(language) {
+  if (language === 'ur') return process.env.PIPER_MODEL_UR || '/app/piper/ur_PK-fasih-medium.onnx';
+  return process.env.PIPER_MODEL_EN || null;
+}
+function piperAvailable(language) {
+  const bin = process.env.PIPER_BIN || 'piper';
+  const model = piperModel(language);
+  return Boolean(model && fs.existsSync(model));
+}
+async function synthesizePiper(text, language, outPath) {
+  const bin = process.env.PIPER_BIN || 'piper';
+  const model = piperModel(language);
+  const speech = language === 'ur' ? (URDU_SCRIPT[text] || text) : text;
+  await new Promise((resolve, reject) => {
+    const child = spawn(bin, ['-m', model, '-f', outPath], { stdio: ['pipe', 'ignore', 'pipe'] });
+    let err = '';
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', reject);
+    child.on('close', (code) => code === 0 ? resolve() : reject(new Error('piper failed: ' + err.slice(-300))));
+    child.stdin.end(speech + '\n');
+  });
+  return outPath;
+}
 function ttsProvidersAvailable() {
   return {
     elevenlabs: Boolean(process.env.ELEVENLABS_API_KEY),
     'google-tts': Boolean(process.env.GOOGLE_TTS_API_KEY),
+    'piper-local': piperAvailable('ur'),
   };
 }
 
@@ -139,8 +200,9 @@ async function generateVoiceover({ segments, language, outDir, tmpDir }) {
   await fs.promises.writeFile(scriptPath, JSON.stringify(script, null, 2), 'utf8');
 
   const available = ttsProvidersAvailable();
+  const usePiper = piperAvailable(language);
   const needed = [...new Set(segments.map((s) => (s.voice && s.voice.provider) || null))];
-  const missing = needed.filter((p) => p && !available[p]);
+  const missing = usePiper ? [] : needed.filter((p) => p && !available[p]);
   if (missing.length) {
     return {
       status: 'script-only',
@@ -175,8 +237,10 @@ async function generateVoiceover({ segments, language, outDir, tmpDir }) {
     const delays = [];
     let si = 0;
     for (const seg of group.segments) {
-      const segPath = path.join(tmpDir, `vo_g${gi}_s${si}.mp3`);
-      if (group.voice.provider === 'elevenlabs') {
+      const segPath = path.join(tmpDir, `vo_g${gi}_s${si}.${usePiper ? 'wav' : 'mp3'}`);
+      if (usePiper) {
+        await synthesizePiper(seg.text, language, segPath);
+      } else if (group.voice.provider === 'elevenlabs') {
         await synthesizeElevenLabs(seg.text, group.voice.voiceId, segPath);
       } else {
         await synthesizeGoogleTts(seg.text, language, group.voice, segPath);
