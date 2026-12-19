@@ -9,7 +9,7 @@
  */
 const express = require('express');
 const { initDb, nowIso } = require('../db');
-const { listProviders, isConfigured, resolveEffectiveProvider, configuredProviders } = require('../providers');
+const { listProviders, isConfigured, resolveEffectiveProvider, configuredProviders, availableProviders } = require('../providers');
 const { isDemoMode } = require('../jobs');
 
 const router = express.Router();
@@ -40,6 +40,7 @@ router.get('/', (req, res) => {
     storedProvider,
     effectiveProvider,
     configuredProviders: configuredProviders(),
+    availableProviders: availableProviders(),
     demoMode: isDemoMode(),
     providers: listProviders(),
     effectiveProvider: resolveEffectiveProvider(settings.provider || null),
@@ -64,7 +65,7 @@ router.post('/', express.json(), (req, res) => {
       });
     }
   }
-  const ALL_PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma', 'rapidapi-runway', 'local-animated'];
+  const ALL_PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma', 'rapidapi-runway', 'hf-zerogpu', 'free-moving-video']; // picture providers band
   if (body.provider && !ALL_PROVIDERS.includes(body.provider)) {
     return res.status(400).json({ error: `provider must be one of: ${ALL_PROVIDERS.join(', ')}.` });
   }
