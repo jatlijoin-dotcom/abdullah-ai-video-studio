@@ -56,12 +56,16 @@ function checkFfmpeg() {
 }
 
 app.get('/api/health', (req, res) => {
+  const resolved = resolveProvider();
   res.json({
     status: 'ok',
     app: 'abdullah-ai-video-studio',
     version: VERSION,
     demoMode: isDemoMode(),
-    configuredProvider: resolveProvider().providerName,
+    configuredProvider: resolved.providerName,
+    generativeProviderAvailable: Boolean(resolved.providerName),
+    providerReason: resolved.unavailable ? resolved.reason : null,
+    availableProviders: require('./src/providers').availableProviders(),
     hybridSystem: 'free-first; paid sirf owner approval se',
     ffmpegAvailable,
     uptimeSeconds: Math.round(process.uptime()),
