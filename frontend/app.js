@@ -106,17 +106,17 @@ async function refreshHealth() {
   const homeHealth = $('#homeHealth');
   try {
     const h = await api('/api/health');
-    if (h.demoMode || h.configuredProvider === 'local-animated') {
-      badge.textContent = 'FREE Local Mode';
-      badge.className = 'badge badge-live';
-      banner.className = 'banner banner-live';
-      banner.innerHTML = '<strong>Free Local Mode.</strong> Website ke apne engine se video banegi — koi API key, quota ya card nahi, paisay $0. Reference picture animated hogi (wahi chehra har scene mein), captions + music ke saath asal MP4 milega. Generative AI clip (Veo jaisa) chahiye ho to provider key lagani hogi.';
+    if (h.demoMode || !h.configuredProvider) {
+      badge.textContent = 'NO GENERATIVE PROVIDER';
+      badge.className = 'badge badge-error';
+      banner.className = 'banner banner-error';
+      banner.innerHTML = '<strong>Asli generative provider available nahi.</strong> Tasveer animated band hai — quota/provider na ho to job Failed hoga, picture video success kabhi nahi hogi.' + (h.providerReason ? ' ' + esc(h.providerReason) : '');
     } else {
       badge.textContent = 'LIVE — ' + (h.configuredProvider || 'provider');
       badge.className = 'badge badge-live';
       banner.className = 'banner banner-live';
       banner.innerHTML = h.configuredProvider === 'rapidapi-runway'
-        ? '<strong>Live Mode.</strong> RapidAPI free plan connected hai — mahinay mein sirf 5 generations (8s test = 1, 30s = 4, 60s = 8, yani 60s free quota se zyada hai). Koi card nahi laga, paisay nahi kategay. Quota Exceeded (HTTP 429) aaye to asal error dikhega aur website free AI visual provider se asal AI manzar banayegi (animated tasveer, generative motion nahi); woh bhi fail ho to job fail hoga — neela gradient/caption-only video kabhi successful nahi dikhega, visual validation lazmi hai. Google Flow automatic fallback nahi hai — sirf manual prompts miltay hain.'
+        ? '<strong>Live Mode.</strong> RapidAPI free plan connected hai — mahinay mein sirf 5 generations (8s test = 1, 30s = 4, 60s = 8, yani 60s free quota se zyada hai). Koi card nahi laga, paisay nahi kategay. Quota Exceeded (HTTP 429) aaye to doosra asli generative provider na ho to job Failed hoga — tasveer animated karke success kabhi nahi hogi, motion validation lazmi hai. Google Flow automatic fallback nahi hai — sirf manual prompts miltay hain.'
         : '<strong>Live Mode.</strong> Provider connected hai (' + esc(h.configuredProvider || '') + '). Generate se asli AI video banegi aur paise kharch honge — pehle qeemat zaroor dekhein.';
     }
     homeHealth.textContent =
@@ -141,10 +141,10 @@ async function loadProviderOptions() {
     const res = await api('/api/settings');
     const current = sel.value;
     const opts = ['<option value="auto">Auto — sirf available Free providers ($0)</option>'];
-    (res.providers || []).filter((p) => p.available).forEach((p) => {
+    (res.providers || []).filter((p) => p.available && p.generativeVideo).forEach((p) => {
       const paid = ['omni','veo-ga','runway','kling','luma'].includes(p.name);
       opts.push('<option value="' + esc(p.name) + '">' + (paid ? 'Paid (ijazat lazmi): ' : 'Free: ') +
-        esc(p.label) + (p.generativeVideo ? ' — asli moving video' : ' — animated, generative nahi') + '</option>');
+        esc(p.label) + ' — asli moving video</option>');
     });
     sel.innerHTML = opts.join('');
     if (current && Array.from(sel.options).some((o) => o.value === current)) sel.value = current;
@@ -196,7 +196,7 @@ async function showEstimate() {
   box.innerHTML = '<p class="muted">Qeemat load ho rahi hai…</p>';
   try {
     const h = await api('/api/health').catch(() => null);
-    const sel = ($('#providerSelect') || {}).value; const prov = (sel && sel !== 'auto') ? sel : ((h && h.configuredProvider) || 'local-animated');
+    const sel = ($('#providerSelect') || {}).value; const prov = (sel && sel !== 'auto') ? sel : ((h && h.configuredProvider) || 'rapidapi-runway');
     const est = await api(
       '/api/estimate?provider=' + encodeURIComponent(prov) + '&quality=' + encodeURIComponent(segValue('qualitySeg')) +
       '&durationSeconds=' + encodeURIComponent(segValue('durationSeg'))
@@ -285,7 +285,6 @@ function showApproval(jobId, projectId, token, approval, message) {
     '<div class="actions">' +
     '<button type="button" class="btn btn-primary" id="approvePaidBtn">Approve &amp; Generate Paid Video</button>' +
     '<button type="button" class="btn btn-secondary" id="cancelPaidBtn">Cancel — No Money Deducted</button>' +
-    '<button type="button" class="btn btn-secondary" id="freeLocalBtn">Free AI Visual use karein ($0)</button>' +
     '</div>';
   $('#approvePaidBtn').addEventListener('click', async () => {
     try {
@@ -304,15 +303,6 @@ function showApproval(jobId, projectId, token, approval, message) {
       setJobBox('Cancel — No Money Deducted', 0, r.message);
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     } catch (e) { showCreateError('Cancel nahi hua: ' + e.message); }
-  });
-  $('#freeLocalBtn').addEventListener('click', async () => {
-    try {
-      const r = await api('/api/jobs/' + encodeURIComponent(jobId) + '/use-free-local',
-        { method: 'POST', body: JSON.stringify({ approvalToken: pendingApproval.token }) });
-      box.innerHTML = '<p>' + esc(r.message) + '</p>';
-      setJobBox('Free local video ban rahi hai…', 5, r.message);
-      pollJob(jobId, projectId);
-    } catch (e) { showCreateError('Free local start nahi hua: ' + e.message); }
   });
 }
 
@@ -651,8 +641,8 @@ async function loadSettingsTab() {
     const s = res.settings || {};
     defaultsEl.innerHTML =
       'Demo Mode: <strong>' + (res.demoMode ? 'ON' : 'OFF') + '</strong><br>' +
-      'Default provider (effective, configured): <strong>' + esc(res.effectiveProvider || s.provider || 'local-animated') + '</strong><br>' +
-      'Configured providers: ' + esc((res.configuredProviders || []).join(', ') || 'local-animated') + '<br>' +
+      'Default provider (effective, configured): <strong>' + esc(res.effectiveProvider || s.provider || 'koi generative provider nahi') + '</strong><br>' +
+      'Configured providers: ' + esc((res.configuredProviders || []).join(', ') || 'koi nahi') + '<br>' +
       'Default mode: ' + esc(s.default_mode || 'cartoon') + '<br>' +
       'Default duration: ' + esc(s.default_duration_seconds || '60') + 's<br>' +
       'Default aspect: ' + esc(s.default_aspect || '9:16') + '<br>' +
