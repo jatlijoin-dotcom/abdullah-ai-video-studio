@@ -1,6 +1,6 @@
 'use strict';
 /** hybrid.js — Free-first + Paid-approval gate (backend enforced).
- * Free: rapidapi-runway (free plan quota), local-animated ($0, animated picture, NOT generative).
+ * Free: sirf asli generative moving providers. Tasveer animated (local/free-ai-image) BAND — Auto/explicit kabhi nahi, Completed kabhi nahi.
  * Paid: omni, veo-ga, runway, kling, luma — kabhi automatic nahi.
  * Paid approval: ek job ke liye, token hash DB mein, expiry, single-use (consumed).
  * Token sirf create response mein ek dafa frontend ko milta hai; DB mein hash hai.
@@ -9,8 +9,8 @@ const crypto = require('node:crypto');
 const { initDb, nowIso } = require('./db');
 const { CAPABILITIES, isConfigured, providerAvailability, estimateCost, RAPIDAPI_MONTHLY_LIMIT } = require('./providers');
 
-const FREE_PROVIDERS = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video', 'free-ai-image', 'local-animated'];
-const GENERATIVE_FREE = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video']; // asli moving video; baaki animated tasveer, sirf user khud chunay to
+const FREE_PROVIDERS = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video'];
+const GENERATIVE_FREE = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video']; // sirf yehi free Completed ho sakte hain
 const PAID_PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma'];
 const isPaidProvider = (n) => PAID_PROVIDERS.includes(n);
 const isFreeProvider = (n) => FREE_PROVIDERS.includes(n);
@@ -38,18 +38,14 @@ function freeStatus() {
       name, label: cap.label, model: cap.model, tier: 'free',
       generative: GENERATIVE_FREE.includes(name),
       generativeVideo: GENERATIVE_FREE.includes(name),
-      aiVisual: name === 'rapidapi-runway' || name === 'free-ai-image',
+      aiVisual: false,
       ...providerAvailability(name),
       monthlyLimit: limit,
       usedThisMonthOnThisWebsite: used,
-      remainingFreeCredits: name === 'free-ai-image' ? 'free, rate-limited (1 image/45s per network)'
-        : name === 'local-animated' ? 'unlimited (local server compute, non-generative)'
-        : (name === 'hf-zerogpu' || name === 'free-moving-video') ? 'HF account ZeroGPU quota (HF_TOKEN lazmi; unlimited nahi)'
+      remainingFreeCredits: (name === 'hf-zerogpu' || name === 'free-moving-video') ? 'HF account ZeroGPU quota (HF_TOKEN lazmi; unlimited nahi)'
         : Math.max(0, limit - used),
-      remainingNote: name === 'free-ai-image' ? 'Free AI visual: har scene ki asal AI tasveer animated; generative motion nahi. Rate limit 1 image/45s per network.'
-        : name === 'local-animated' ? 'Local engine: sirf reference tasveer ke saath; tasveer ke baghair gradient video band hai.'
-        : (name === 'hf-zerogpu' || name === 'free-moving-video') ? 'HF_TOKEN backend env mein lazmi hai. Token honay par bhi rozana ZeroGPU quota khatam ho sakti hai; tab provider cooldown mein jayega aur asal error dikhega.'
-        : 'Ye hisaab sirf is website se ki gayi generations ka hai; RapidAPI account ki asal quota bahar ke use se bhi kam ho sakti hai. Quota khatam ho to HTTP 429 aayega.',
+      remainingNote: (name === 'hf-zerogpu' || name === 'free-moving-video') ? 'HF_TOKEN backend env mein lazmi hai. Quota khatam ho to job Failed hoga — tasveer animated karke success kabhi nahi.'
+        : 'Ye hisaab sirf is website se ki gayi generations ka hai. Quota khatam ho to HTTP 429 aayega aur doosra generative provider na ho to job Failed hoga.',
       costUsd: 0,
     };
   });
@@ -163,7 +159,7 @@ function dashboard() {
     freeProviders: freeStatus(),
     paidProviders: paidStatus(),
     googleFlow: { automaticIntegration: false, note: 'Google Flow ka koi haqeeqi/legal automatic API integration is website mein nahi hai — sirf manual copy-paste prompt pack milta hai. Isay fallback nahi kaha jayega.' },
-    estimatedVideoCost: { '8s': 'Free provider par $0; paid par provider rate se (estimate endpoint)', '30s': 'Free par $0 (RapidAPI 4 generations / local $0)', '60s': 'Free local $0; RapidAPI 8 generations (free limit 5 se zyada); paid masalan Omni 720p approx $4.20' },
+    estimatedVideoCost: { '8s': 'Free generative provider par $0; paid par provider rate se', '30s': 'Free generative par $0 (RapidAPI 4 generations)', '60s': 'RapidAPI 8 generations (free limit 5 se zyada); paid masalan Omni 720p approx $4.20. Picture fallback band hai.' },
     totalVideosGenerated: count("SELECT COUNT(*) AS n FROM jobs WHERE status='complete'"),
     failedGenerations: count("SELECT COUNT(*) AS n FROM jobs WHERE status='failed'"),
     awaitingPaidApproval: count("SELECT COUNT(*) AS n FROM jobs WHERE status='awaiting_paid_approval'"),
