@@ -22,7 +22,8 @@ const { isDemoMode, resolveProvider } = require('../jobs');
 const { estimateCost, quotaInfo, generationsNeeded } = require('../providers');
 const { MODES, LANGUAGES, ASPECTS, DURATIONS } = require('../storyboard');
 const hybrid = require('../hybrid');
-const { isConfigured } = require('../providers');
+const platform = require('../platform');
+const { isConfigured, providerAvailability, isPictureProvider } = require('../providers');
 
 const router = express.Router();
 
@@ -47,7 +48,7 @@ function validateGenerateBody(body) {
     errors.push('characterId must be a string');
   }
   if (b.provider !== undefined && b.provider !== null && b.provider !== 'auto' &&
-      ![...hybrid.FREE_PROVIDERS, ...hybrid.PAID_PROVIDERS].includes(b.provider)) {
+      ![...hybrid.FREE_PROVIDERS, ...hybrid.PAID_PROVIDERS, 'free-ai-image', 'local-animated'].includes(b.provider)) {
     errors.push('provider must be auto, a free provider, or a paid provider (paid needs approval)');
   }
   return { errors, b };
@@ -55,7 +56,21 @@ function validateGenerateBody(body) {
 
 router.post('/generate', (req, res) => {
   const { errors, b } = validateGenerateBody(req.body);
+  if (b.provider && isPictureProvider(b.provider)) {
+    return res.status(409).json({ error: 'Tasveer animated karne wala provider band hai. Ye asli moving AI video nahi hai, is liye job Completed kabhi nahi hoga. Auto ya asli generative provider chunein; quota khatam ho to job Failed hoga, picture fallback nahi chalega. Koi paisa nahi kata.' });
+  }
+  if (!errors.length && req.user) {
+    try { platform.charge(req, Math.ceil(b.durationSeconds / 8), 'video generation ' + b.durationSeconds + 's'); }
+    catch (e) { return res.status(e.status || 402).json({ error: e.message }); }
+  }
   if (errors.length) return res.status(400).json({ error: errors.join('; ') });
+  if (b.provider && hybrid.isFreeProvider(b.provider)) {
+    const av = providerAvailability(b.provider);
+    if (!av.available) {
+      return res.status(409).json({ error: `Provider ${b.provider} available nahi hai: ${av.availabilityReason} ` +
+        'Auto chunein to sirf configured/available free provider chalega; paid kabhi automatic nahi chalega.' });
+    }
+  }
 
   // Character must exist if one was chosen.
   let character = null;
@@ -125,13 +140,13 @@ router.post('/generate', (req, res) => {
   try {
     const db = initDb();
     const provRow = db.prepare("SELECT value FROM settings WHERE key = 'provider'").get();
-    const estProvider = resolved.providerName; // hamesha effective/configured
-    estimate = estimateCost({
+    const estProvider = resolved.providerName;
+    estimate = estProvider ? estimateCost({
       provider: estProvider,
       quality: b.quality,
       durationSeconds: b.durationSeconds,
       hasReferenceImage: Boolean(b.characterId),
-    });
+    }) : null;
   } catch (_) {
     estimate = null;
   }
@@ -157,10 +172,11 @@ router.post('/generate', (req, res) => {
     approvalRequired: false,
     approvalExpected: Boolean(!b.provider || b.provider === 'auto') && hybrid.paidCandidate() &&
       require('../providers').isConfigured('rapidapi-runway') && hybrid.usageThisMonth('rapidapi-runway') >= 5,
-    message: resolved.providerName === 'local-animated'
-      ? 'Job queued (FREE local engine: koi key/quota/card nahi, $0). Reference picture animated hogi, captions + music ke saath asal MP4 banega.'
+    providerReason: resolved.unavailable ? resolved.reason : null,
+    message: resolved.unavailable
+      ? 'Job queued hai lekin koi asli generative provider available nahi: ' + resolved.reason + ' Job wazeh error ke saath Failed hoga, slideshow success nahi dikhega. Paid automatic nahi chalega.'
       : resolved.providerName === 'rapidapi-runway'
-        ? `Job queued (RapidAPI free plan: 5 generations/month; ye ${b.durationSeconds}s video ${generationsNeeded(b.durationSeconds)} generation(s) legi). ${quota && quota.exceedsMonthlyLimit ? 'WARNING: ye free monthly quota se zyada hai, generative clips poori nahi ban sakti — pehle 8s test karein. ' : ''}Quota khatam (HTTP 429) hua to paisay nahi kategay aur website khud free local engine se animated MP4 bana degi (generative AI nahi). Google Flow automatic fallback nahi hai, sirf manual prompts miltay hain.`
+        ? `Job queued (RapidAPI free plan: 5 generations/month; ye ${b.durationSeconds}s video ${generationsNeeded(b.durationSeconds)} generation(s) legi). ${quota && quota.exceedsMonthlyLimit ? 'WARNING: ye free monthly quota se zyada hai, generative clips poori nahi ban sakti — pehle 8s test karein. ' : ''}Quota khatam (HTTP 429) hua to paisay nahi kategay; doosra asli generative provider na ho to job wazeh quota error ke saath Failed hoga — tasveer animated karke success kabhi nahi hogi. Google Flow automatic fallback nahi hai, sirf manual prompts miltay hain.`
         : `Job queued with provider "${resolved.providerName}". Poll GET /api/jobs/${job.id} for progress.`,
   });
 });
@@ -210,13 +226,30 @@ router.post('/jobs/:id/cancel-paid', (req, res) => {
   res.json({ ok: true, jobId: job.id, status: 'cancelled', approval: r.approval, message: r.message });
 });
 router.post('/jobs/:id/use-free-local', (req, res) => {
+  // BAND: tasveer animated kabhi Completed nahi. Purana button bhi fail karega.
+  return res.status(410).json({ error: 'Free local / AI visual picture provider band hai. Tasveer animated asli moving AI video nahi hai, is liye ye job is se Completed nahi hoga. Quota khatam ho to job Failed hoga; asli generative provider par Retry karein. Koi paisa nahi kata.' });
+});
+
+router.post('/jobs/:id/retry', (req, res) => {
   const job = queue.getJob(req.params.id);
   if (!job) return res.status(404).json({ error: 'Job not found' });
-  hybrid.cancelPaid(job.id, (req.body || {}).approvalToken);
-  queue.updateJob(job.id, { status: 'queued', provider_used: 'local-animated', error: null,
-    current_step: 'Free local engine se animated MP4 banegi ($0, generative AI nahi)' });
-  res.json({ ok: true, jobId: job.id, status: 'queued',
-    message: 'Free local engine chuna gaya: $0, animated reference-picture MP4 (generative AI nahi). Koi paid request nahi jayegi.' });
+  if (!['failed', 'cancelled'].includes(job.status)) {
+    return res.status(409).json({ error: `Sirf Failed job retry ho sakta hai (maujooda status: ${job.publicStatus}).` });
+  }
+  const provider = (req.body || {}).provider;
+  if (provider && isPictureProvider(provider)) {
+    return res.status(409).json({ error: 'Tasveer animated provider band hai — Retry bhi sirf asli generative provider/Auto se hoga. Picture video Completed kabhi nahi hoga.' });
+  }
+  if (provider && provider !== 'auto') {
+    if (!hybrid.isFreeProvider(provider)) return res.status(400).json({ error: 'Retry sirf free provider ya Auto se hoga; paid ke liye nayi ijazat lazmi hai.' });
+    const av = providerAvailability(provider);
+    if (!av.available) return res.status(409).json({ error: `Provider ${provider} available nahi: ${av.availabilityReason}` });
+  }
+  queue.updateJob(job.id, { status: 'queued', progress: 0, error: null, retries: 0,
+    provider_used: provider && provider !== 'auto' ? provider : null,
+    current_step: 'queued (manual retry)' });
+  res.json({ ok: true, jobId: job.id, status: 'queued', publicStatus: 'queued',
+    message: 'Job dobara queue mein hai. Sirf asli generative free provider chalega; quota khatam ho to Failed, picture fallback nahi. Paid automatic nahi.' });
 });
 
 module.exports = router;
