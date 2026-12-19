@@ -166,7 +166,7 @@ const CAPABILITIES = {
     signupUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml',
     pricingUrl: 'https://rapidapi.com/fortunehoppers/api/runwayml/pricing',
     docsUrl: 'https://aivideoapi.readme.io',
-    costNote: 'Basic free plan subscribed 18 Dec 2026: $0/mo, 5 video generations/month. Quota khatam ho to HTTP 429 aata hai; website wazeh quota message dikha kar free AI visual provider (asal AI manzar, animated) par jati hai — paisay nahi kategay (koi card nahi laga). 8s test = 1 generation, 30s = 4, 60s = 8 (yani ek 60s video free monthly quota se zyada maangti hai). Google Flow koi automatic fallback NAHI hai — sirf manual copy-paste prompts ka pack milta hai.',
+    costNote: 'Basic free plan subscribed 18 Dec 2026: $0/mo, 5 video generations/month. Quota khatam ho to HTTP 429 aata hai; website wazeh quota message dikha kar doosray asli generative provider par jati hai, warna job Failed hota hai — tasveer animated karke success kabhi nahi — paisay nahi kategay (koi card nahi laga). 8s test = 1 generation, 30s = 4, 60s = 8 (yani ek 60s video free monthly quota se zyada maangti hai). Google Flow koi automatic fallback NAHI hai — sirf manual copy-paste prompts ka pack milta hai.',
     ratePerSecond: { '720p': 0, '1080p': 0, '4K': 0, '360p': 0 },
   },
   'hf-zerogpu': {
@@ -265,7 +265,15 @@ function markProviderResult(name, ok, error) {
   health.set(name, { lastOkAt: (health.get(name) || {}).lastOkAt || null,
     lastError: msg.slice(0, 300), cooldownUntil: new Date(Date.now() + cooldownMs).toISOString() });
 }
+const PICTURE_PROVIDERS = ['free-ai-image', 'local-animated'];
+const isPictureProvider = (name) => PICTURE_PROVIDERS.includes(name);
+const isGenerativeVideoProvider = (name) => Boolean(CAPABILITIES[name] && CAPABILITIES[name].generativeVideo);
 function providerAvailability(name) {
+  if (isPictureProvider(name)) {
+    return { configured: false, available: false, tested: TESTED[name] || 'disabled',
+      availabilityReason: 'Tasveer animated karne wala provider band hai — ye asli moving AI video nahi hai, is liye Auto/explicit kabhi nahi chalega aur Completed kabhi nahi hoga.',
+      lastError: null, cooldownUntil: null, lastOkAt: null };
+  }
   const configured = isConfigured(name);
   const h = health.get(name) || {};
   const cooling = h.cooldownUntil && Date.parse(h.cooldownUntil) > Date.now();
@@ -321,15 +329,14 @@ function isConfigured(name) {
       // Anonymous ZeroGPU quota par inhisaar KHATAM: HF_TOKEN lazmi hai.
       return Boolean(process.env.HF_TOKEN);
     case 'free-ai-image':
-      return true; // Pollinations Classic: no key needed
     case 'local-animated':
-      return true; // self-hosted, no key ever needed
+      return false; // BAND: tasveer animated = asli moving video nahi, kabhi Completed nahi
     default:
       return false;
   }
 }
 
-const PROVIDER_ORDER = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video', 'free-ai-image', 'omni', 'veo-ga', 'runway', 'kling', 'luma', 'local-animated'];
+const PROVIDER_ORDER = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video', 'omni', 'veo-ga', 'runway', 'kling', 'luma']; // sirf asli generative moving video; picture providers Auto chain mein NAHI
 
 /** Sirf woh providers jin ki key asal mein set hai. */
 function configuredProviders() {
@@ -346,19 +353,19 @@ function detectConfiguredProvider() {
 
 /**
  * Effective/default provider: user ki pasand sirf tab jab woh configured
- * ho; warna pehla configured provider; warna free local engine.
+ * ho; warna pehla available generative provider; warna null (picture fallback band).
  * Ghair-configured provider (masalan omni baghair Gemini key) kabhi
  * default nahi banta — yahi 18 Dec 2026 ka asal bug tha.
  */
 function resolveEffectiveProvider(preferred) {
-  if (preferred && isAvailable(preferred)) return preferred;
-  return availableProviders()[0] || 'free-ai-image';
+  if (preferred && isGenerativeVideoProvider(preferred) && isAvailable(preferred)) return preferred;
+  return availableProviders()[0] || null; // koi generative nahi to null — picture fallback kabhi nahi
 }
 
-/** Fallback chain: maujooda provider ke baad agla configured, aakhir local. */
+/** Fallback chain: sirf asli generative providers. Aakhir mein kuch nahi = Failed. */
 function nextFallbackProvider(current, tried = []) {
-  const chain = availableProviders().filter((n) => n !== current && !tried.includes(n));
-  return chain[0] || (current !== 'local-animated' && !tried.includes('local-animated') ? 'local-animated' : null);
+  const chain = availableProviders().filter((n) => n !== current && !tried.includes(n) && isGenerativeVideoProvider(n));
+  return chain[0] || null; // quota khatam = koi picture fallback nahi, job Failed
 }
 
 /** Ek video kitni provider generations legi (har scene = 1 generation). */
@@ -381,9 +388,9 @@ function quotaInfo(provider, durationSeconds) {
         ? `Quota warning: RapidAPI free plan mein mahinay ki sirf ${RAPIDAPI_MONTHLY_LIMIT} generations hain, ` +
           `lekin ${durationSeconds}s video ko ${needed} generations chahiyein — ye free quota mein poori nahi ban sakti. ` +
           'Pehle 8 second ki Test Video (1 generation) try karein. Quota khatam honay par paisay nahi kategay ' +
-          '(koi card nahi laga) aur website free AI visual provider se asal AI manzar wali MP4 banayegi (animated tasveer, generative motion nahi); woh bhi fail ho to asal error ke saath job fail hoga, gradient video kabhi success nahi hogi.'
+          '(koi card nahi laga). Doosra asli generative provider available ho to woh chalega, warna job asal quota error ke saath Failed hoga — tasveer animated karke success kabhi nahi hogi.'
         : `RapidAPI free plan: mahinay ki ${RAPIDAPI_MONTHLY_LIMIT} generations; ye ${durationSeconds}s video ${needed} generation(s) legi. ` +
-          'Quota pehle se khatam ho to HTTP 429 aayega, paisay nahi kategay, aur website free AI visual provider par jayegi; woh bhi fail ho to asal error dikhega.',
+          'Quota pehle se khatam ho to HTTP 429 aayega, paisay nahi kategay; doosra asli generative provider na ho to job Failed hoga, picture video success nahi hogi.',
   };
 }
 
@@ -565,6 +572,9 @@ module.exports = {
   availableProviders,
   providerAvailability,
   isAvailable,
+  PICTURE_PROVIDERS,
+  isPictureProvider,
+  isGenerativeVideoProvider,
   markProviderResult,
   resolveEffectiveProvider,
   nextFallbackProvider,
