@@ -111,7 +111,7 @@ function failJob(id, error) {
   const job = getJob(id);
   if (!job) return { job: null, willRetry: false };
   const message = error instanceof Error ? error.message : String(error);
-  const nonRetryable = /\b429\b|quota|zerogpu|HF_TOKEN|not configured|configured nahi|exceeded the monthly|PAID_NO_RETRY|JOB_TIMEOUT|visual validation FAIL|MP4 verification FAIL|koi asal AI visual nahi ban saka|gradient\/caption-only/i.test(message);
+  const nonRetryable = /\b429\b|quota|zerogpu|HF_TOKEN|not configured|configured nahi|exceeded the monthly|PAID_NO_RETRY|JOB_TIMEOUT|visual validation FAIL|MP4 verification FAIL|koi asal AI visual nahi ban saka|gradient\/caption-only|tasveer animated.*band|picture provider band/i.test(message);
   if (!nonRetryable && job.retries < MAX_RETRIES) {
     const next = updateJob(id, {
       status: 'queued',
