@@ -55,8 +55,9 @@ class FreeMovingVideoProvider extends VideoProvider {
     const text = String(res.data || '');
     const m = text.match(/event: complete\s*\ndata: (.+)/);
     if (!m) {
-      throw new ProviderError('PROVIDER_ERROR',
-        `LTX free Space error (anonymous ZeroGPU quota/queue): ${text.slice(0, 200) || 'khaali jawab'}`);
+      const quota = /zerogpu|quota|exceeded|queue|event: error/i.test(text);
+      throw new ProviderError(quota ? 'PROVIDER_QUOTA' : 'PROVIDER_ERROR',
+        `LTX Space error${quota ? ' (ZeroGPU quota/queue — HF_TOKEN honay ke bawajood account quota/queue dastiyab nahi)' : ''}: ${text.slice(0, 200) || 'khaali jawab'}`);
     }
     const data = JSON.parse(m[1]);
     const first = Array.isArray(data) ? data[0] : data;
@@ -67,10 +68,17 @@ class FreeMovingVideoProvider extends VideoProvider {
   }
 
   async generateClip(args) {
+    if (!process.env.HF_TOKEN) {
+      throw new ProviderError('PROVIDER_NOT_CONFIGURED',
+        'free-moving-video (LTX): HF_TOKEN backend Environment Variables mein set nahi hai. ' +
+        'Anonymous ZeroGPU quota par inhisaar khatam kar diya gaya hai (19 Dec 2026 live fail). ' +
+        'Free Hugging Face account ka Read token Render env mein HF_TOKEN ke naam se lagayein; token chat/frontend mein kabhi na bhejein.');
+    }
     const duration = Math.min(8, Math.max(2, Math.round(args.durationSec || 4)));
     const prompt = motionPrompt(args);
     let lastErr = null;
-    for (let attempt = 1; attempt <= 8; attempt++) {
+    // Quota/queue par bar bar retry quota aur waqt zaya karta hai: max 2.
+    for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         const { url, eventId } = await this.generateOnce(prompt, duration);
         await fs.promises.mkdir(args.outDir, { recursive: true });
@@ -93,7 +101,8 @@ class FreeMovingVideoProvider extends VideoProvider {
       } catch (e) {
         lastErr = e instanceof ProviderError ? e
           : new ProviderError('PROVIDER_ERROR', `LTX free video fail: ${String(e.message || e).slice(0, 220)}`);
-        if (attempt < 8) await sleep(8000);
+        if (e.code === 'PROVIDER_QUOTA' || e.code === 'PROVIDER_NOT_CONFIGURED') throw e;
+        if (attempt < 2) await sleep(5000);
       }
     }
     throw lastErr || new ProviderError('PROVIDER_ERROR', 'LTX free video nahi bani.');

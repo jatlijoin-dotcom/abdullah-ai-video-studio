@@ -197,11 +197,11 @@ const CAPABILITIES = {
     supportsAudio: false,
     native4K: false,
     qualityNote: 'ASLI generative motion hai (chalna, chehra, camera), slideshow nahi. Chhota free model hai, quality Veo/Wan se kam; 8s = 2 shots jor kar.',
-    envKey: 'none (optional HF_TOKEN zyada quota ke liye)',
+    envKey: 'HF_TOKEN (lazmi — anonymous ZeroGPU quota par inhisaar khatam)',
     signupUrl: 'https://huggingface.co/spaces/Lightricks/ltx-video-distilled',
     pricingUrl: null,
     docsUrl: 'https://huggingface.co/spaces/Lightricks/ltx-video-distilled',
-    costNote: 'Bilkul free, koi key/card nahi. Anonymous ZeroGPU quota shared hai, kabhi retry lagta hai; quota khatam ho to asal error, paisay nahi kategay.',
+    costNote: 'Free HF account ka HF_TOKEN backend env mein lazmi hai (card nahi). Token ke baghair ye provider configured/available NAHI dikhega — anonymous shared quota 19 Dec 2026 ko live fail hui. Token ho tab bhi account ki ZeroGPU quota khatam ho sakti hai; tab asal quota error dikhega, paisay nahi kategay.',
     ratePerSecond: { '720p': 0, '1080p': 0, '4K': 0, '360p': 0 },
     generativeVideo: true,
   },
@@ -244,11 +244,50 @@ const CAPABILITIES = {
   },
 };
 
+/* Provider health: sirf configured hona kaafi nahi. Quota/queue fail
+ * honay par provider cooldown mein jata hai aur Auto chain usay dobara
+ * nahi chunti jab tak cooldown khatam na ho. Token/key ki value kabhi
+ * yahan ya API response mein nahi aati — sirf boolean status. */
+const TESTED = {
+  'rapidapi-runway': 'live-tested: quota HTTP 429 verified 18 Dec 2026',
+  'free-moving-video': 'local-tested: real moving clip bani; live anonymous quota fail 19 Dec 2026',
+  'hf-zerogpu': 'not live-tested: HF_TOKEN abhi set nahi',
+  'free-ai-image': 'live-tested (non-generative animated visual)',
+  'local-animated': 'live-tested (non-generative animated picture)',
+};
+const health = new Map();
+function markProviderResult(name, ok, error) {
+  if (!name) return;
+  if (ok) { health.set(name, { lastOkAt: new Date().toISOString(), lastError: null, cooldownUntil: null }); return; }
+  const msg = String((error && error.message) || error || '');
+  const quota = /quota|zerogpu|\b429\b|exceeded|queue/i.test(msg) || (error && error.code === 'PROVIDER_QUOTA');
+  const cooldownMs = quota ? Number(process.env.PROVIDER_QUOTA_COOLDOWN_MS || 30 * 60 * 1000) : 2 * 60 * 1000;
+  health.set(name, { lastOkAt: (health.get(name) || {}).lastOkAt || null,
+    lastError: msg.slice(0, 300), cooldownUntil: new Date(Date.now() + cooldownMs).toISOString() });
+}
+function providerAvailability(name) {
+  const configured = isConfigured(name);
+  const h = health.get(name) || {};
+  const cooling = h.cooldownUntil && Date.parse(h.cooldownUntil) > Date.now();
+  let reason = null;
+  if (!configured) {
+    reason = (name === 'free-moving-video' || name === 'hf-zerogpu')
+      ? 'HF_TOKEN backend Environment Variables mein set nahi hai (free HF account, card nahi). Token frontend/chat mein kabhi na bhejein.'
+      : 'API key backend Environment Variables mein set nahi hai.';
+  } else if (cooling) {
+    reason = `Provider quota/queue ki wajah se cooldown mein hai (${h.cooldownUntil} tak). Aakhri error: ${h.lastError || 'quota/queue'}`;
+  }
+  return { configured, available: configured && !cooling, tested: TESTED[name] || 'not live-tested from this code',
+    availabilityReason: reason, lastError: h.lastError || null, cooldownUntil: cooling ? h.cooldownUntil : null,
+    lastOkAt: h.lastOkAt || null };
+}
+const isAvailable = (name) => providerAvailability(name).available;
+
 function listProviders() {
   return Object.entries(CAPABILITIES).map(([name, info]) => ({
     name,
     ...info,
-    configured: isConfigured(name),
+    ...providerAvailability(name),
   }));
 }
 
@@ -279,7 +318,8 @@ function isConfigured(name) {
     case 'hf-zerogpu':
       return Boolean(process.env.HF_TOKEN);
     case 'free-moving-video':
-      return true; // LTX-Video free ZeroGPU Space: no key needed
+      // Anonymous ZeroGPU quota par inhisaar KHATAM: HF_TOKEN lazmi hai.
+      return Boolean(process.env.HF_TOKEN);
     case 'free-ai-image':
       return true; // Pollinations Classic: no key needed
     case 'local-animated':
@@ -291,9 +331,13 @@ function isConfigured(name) {
 
 const PROVIDER_ORDER = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video', 'free-ai-image', 'omni', 'veo-ga', 'runway', 'kling', 'luma', 'local-animated'];
 
-/** Sirf woh providers jin ki key asal mein set hai (local-animated hamesha). */
+/** Sirf woh providers jin ki key asal mein set hai. */
 function configuredProviders() {
   return PROVIDER_ORDER.filter((name) => isConfigured(name));
+}
+/** Configured + quota cooldown mein nahi — Auto chain sirf yehi chunti hai. */
+function availableProviders() {
+  return PROVIDER_ORDER.filter((name) => isAvailable(name));
 }
 
 function detectConfiguredProvider() {
@@ -307,13 +351,13 @@ function detectConfiguredProvider() {
  * default nahi banta — yahi 18 Dec 2026 ka asal bug tha.
  */
 function resolveEffectiveProvider(preferred) {
-  if (preferred && isConfigured(preferred)) return preferred;
-  return detectConfiguredProvider() || 'free-ai-image';
+  if (preferred && isAvailable(preferred)) return preferred;
+  return availableProviders()[0] || 'free-ai-image';
 }
 
 /** Fallback chain: maujooda provider ke baad agla configured, aakhir local. */
 function nextFallbackProvider(current, tried = []) {
-  const chain = configuredProviders().filter((n) => n !== current && !tried.includes(n));
+  const chain = availableProviders().filter((n) => n !== current && !tried.includes(n));
   return chain[0] || (current !== 'local-animated' && !tried.includes('local-animated') ? 'local-animated' : null);
 }
 
@@ -518,6 +562,10 @@ module.exports = {
   isConfigured,
   detectConfiguredProvider,
   configuredProviders,
+  availableProviders,
+  providerAvailability,
+  isAvailable,
+  markProviderResult,
   resolveEffectiveProvider,
   nextFallbackProvider,
   generationsNeeded,

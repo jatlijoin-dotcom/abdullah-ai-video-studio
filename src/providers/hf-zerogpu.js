@@ -90,7 +90,7 @@ class HfZeroGpuProvider extends VideoProvider {
           { headers: this.headers(), timeout: 60000, responseType: 'text', validateStatus: () => true });
         const text = String(res.data || '');
         if (/ZeroGPU|quota|exceeded/i.test(text) && /error/i.test(text)) {
-          throw new ProviderError('PROVIDER_ERROR', `HF ZeroGPU quota/error: ${text.slice(0, 300)}`);
+          throw new ProviderError('PROVIDER_QUOTA', `HF ZeroGPU quota/error (HF_TOKEN hai lekin account quota/queue dastiyab nahi): ${text.slice(0, 300)}`);
         }
         const m = text.match(/event: complete\s*\ndata: (.+)/);
         if (m) {
@@ -105,7 +105,7 @@ class HfZeroGpuProvider extends VideoProvider {
           return { clipPath: dest, providerJobId: eventId, durationSec: duration, status: 'complete' };
         }
         if (/event: error/.test(text)) {
-          throw new ProviderError('PROVIDER_ERROR', `HF Space error: ${text.slice(0, 300)}`);
+          throw new ProviderError(/zerogpu|quota|exceeded/i.test(text) ? 'PROVIDER_QUOTA' : 'PROVIDER_ERROR', `HF Space error: ${text.slice(0, 300)}`);
         }
       } catch (e) {
         if (e instanceof ProviderError) throw e;
