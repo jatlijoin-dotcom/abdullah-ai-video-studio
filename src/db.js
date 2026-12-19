@@ -128,7 +128,7 @@ function migrate(d) {
       'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)'
     );
     // Default provider kabhi ghair-configured nahi: DEFAULT_PROVIDER sirf
-    // tab jab us ki key set ho, warna pehla configured, warna local free.
+    // tab jab us ki key set ho, warna pehla generative, warna auto (picture band).
     seed.run('provider', effectiveDefaultProvider(), now);
     seed.run('default_mode', 'cartoon', now);
     seed.run('default_duration_seconds', '60', now);
@@ -209,7 +209,10 @@ function providerIsConfigured(name) {
     case 'kling': return Boolean(process.env.KLING_API_KEY);
     case 'luma': return Boolean(process.env.LUMA_API_KEY);
     case 'rapidapi-runway': return Boolean(process.env.RAPIDAPI_KEY);
-    case 'local-animated': return true;
+    case 'hf-zerogpu': return Boolean(process.env.HF_TOKEN);
+    case 'free-moving-video': return Boolean(process.env.HF_TOKEN);
+    case 'free-ai-image': return false; // BAND: picture animated, Completed kabhi nahi
+    case 'local-animated': return false; // BAND: picture animated, Completed kabhi nahi
     default: return false;
   }
 }
@@ -217,10 +220,10 @@ function providerIsConfigured(name) {
 function effectiveDefaultProvider() {
   const wanted = process.env.DEFAULT_PROVIDER;
   if (wanted && providerIsConfigured(wanted)) return wanted;
-  for (const name of ['rapidapi-runway', 'omni', 'veo-ga', 'runway', 'kling', 'luma']) {
+  for (const name of ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video', 'omni', 'veo-ga', 'runway', 'kling', 'luma']) {
     if (providerIsConfigured(name)) return name;
   }
-  return 'local-animated';
+  return 'auto'; // koi generative nahi to Auto (job Failed hoga) — picture fallback band
 }
 
 /** Close the database (used on graceful shutdown). */
