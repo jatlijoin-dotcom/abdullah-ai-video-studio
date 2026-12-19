@@ -24,6 +24,7 @@ const estimateRoutes = require('./src/routes/estimate');
 const dashboardRoutes = require('./src/routes/dashboard');
 const platformRoutes = require('./src/routes/platform');
 const toolsRoutes = require('./src/routes/tools');
+const heyLoverRoutes = require('./src/routes/hey-lover');
 const { attachUser, migratePlatform } = require('./src/platform');
 
 const PORT = Number(process.env.PORT || 3000);
@@ -81,6 +82,7 @@ app.use('/api/estimate', estimateRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api', platformRoutes);
 app.use('/api/tools', toolsRoutes);
+app.use('/api', heyLoverRoutes);
 
 // SPA fallback: any non-API route serves the frontend index (if present).
 app.get('*', (req, res, next) => {
