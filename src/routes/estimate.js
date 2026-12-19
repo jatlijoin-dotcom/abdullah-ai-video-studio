@@ -28,7 +28,7 @@ const {
 
 const router = express.Router();
 
-const PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma', 'rapidapi-runway', 'local-animated'];
+const PROVIDERS = ['omni', 'veo-ga', 'runway', 'kling', 'luma', 'rapidapi-runway', 'hf-zerogpu', 'free-moving-video']; // picture providers band
 const QUALITIES = ['720p', '1080p', '4K'];
 
 /** Verified 2026-11-22 from the official Gemini API pricing page. */
@@ -64,7 +64,7 @@ const BREAKDOWN_COMBOS = [
 
 router.get('/', (req, res) => {
   // Default kabhi ghair-configured omni nahi — effective provider lo.
-  const provider = String(req.query.provider || resolveEffectiveProvider()).toLowerCase();
+  const provider = String(req.query.provider || resolveEffectiveProvider() || 'rapidapi-runway').toLowerCase();
   const quality = String(req.query.quality || '720p');
   const durationSeconds = Number(req.query.durationSeconds || 60);
   const hasReferenceImage =
