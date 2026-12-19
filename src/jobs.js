@@ -28,13 +28,13 @@ const {
   updateSceneClip,
   projectDir,
 } = require('./projects');
-const { getProvider, isConfigured, resolveEffectiveProvider, nextFallbackProvider } = require('./providers');
+const { getProvider, isConfigured, isAvailable, providerAvailability, markProviderResult } = require('./providers');
 const { ProviderError } = require('./providers/base');
 const { generateVoiceover } = require('./voiceover');
 const { getMusicBed } = require('./music');
 const { assemble, probe } = require('./ffmpeg');
 const hybrid = require('./hybrid');
-const { validateClipVisuals } = require('./visual-validation');
+const { validateClipVisuals, verifyMp4 } = require('./visual-validation');
 
 const QUALITY_RESOLUTION = {
   '720p': { '9:16': [720, 1280], '16:9': [1280, 720] },
@@ -53,7 +53,7 @@ function isDemoMode() {
  *  paid sirf approval ke baad forcedProvider se chalta hai. */
 function resolveProvider() {
   const envP = process.env.VIDEO_PROVIDER;
-  if (envP && hybrid.isFreeProvider(envP) && isConfigured(envP) &&
+  if (envP && hybrid.isFreeProvider(envP) && isAvailable(envP) && hybrid.GENERATIVE_FREE.includes(envP) &&
       !(envP === 'rapidapi-runway' && hybrid.usageThisMonth(envP) >= 5)) {
     return { demo: false, providerName: envP };
   }
@@ -64,19 +64,24 @@ function resolveProvider() {
   const db = initDb();
   const row = db.prepare("SELECT value FROM settings WHERE key = 'provider'").get();
   const preferred = row ? row.value : null;
-  if (preferred && hybrid.isFreeProvider(preferred) && isConfigured(preferred) &&
+  if (preferred && hybrid.isFreeProvider(preferred) && isAvailable(preferred) && hybrid.GENERATIVE_FREE.includes(preferred) &&
       !(preferred === 'rapidapi-runway' && hybrid.usageThisMonth(preferred) >= 5)) {
     return { demo: false, providerName: preferred };
   }
   // FREE pehle, sirf ASLI generative video: RapidAPI quota, phir HF
   // ZeroGPU Wan 2.2. Animated tasveer (free-ai-image/local) automatic
   // fallback NAHI hai — woh sirf tab jab user khud woh provider chunay.
-  if (isConfigured('rapidapi-runway') && hybrid.usageThisMonth('rapidapi-runway') < 5) {
-    return { demo: false, providerName: 'rapidapi-runway' };
+  for (const name of hybrid.GENERATIVE_FREE) {
+    if (!isAvailable(name)) continue;
+    if (name === 'rapidapi-runway' && hybrid.usageThisMonth(name) >= 5) continue;
+    return { demo: false, providerName: name };
   }
-  if (isConfigured('hf-zerogpu')) return { demo: false, providerName: 'hf-zerogpu' };
-  // LTX-Video free Space: koi key nahi, asli moving video.
-  return { demo: false, providerName: 'free-moving-video' };
+  // Koi generative provider configured/available nahi: LTX par andha
+  // inhisaar khatam. Job wazeh wajah ke saath Failed hoga (ya paid
+  // candidate ho to pehle ijazat mangi jayegi) — slideshow success nahi.
+  const reasons = hybrid.GENERATIVE_FREE.map((n) => `${n}: ${providerAvailability(n).availabilityReason || 'available nahi'}`).join(' | ');
+  return { demo: false, providerName: null, unavailable: true,
+    reason: `Koi asli generative AI video provider available nahi hai. ${reasons}` };
 }
 
 /** Free generative quota khatam + paid configured: job roko, ijazat mango.
@@ -98,7 +103,8 @@ function pauseForPaidApproval(job, project, reason) {
 }
 
 function isQuotaError(err) {
-  return /\b429\b|quota|exceeded the monthly|insufficient.*credit/i.test(
+  if (err && err.code === 'PROVIDER_QUOTA') return true;
+  return /\b429\b|quota|zerogpu|exceeded the monthly|insufficient.*credit/i.test(
     String((err && err.message) || err || '')
   );
 }
@@ -221,7 +227,7 @@ async function runDemoJob(job, project, reasonOverride) {
 function referenceImageFor(providerName, character) {
   if (!character) return null;
   const localPath = character.image_path;
-  if (['omni', 'veo-ga', 'runway', 'rapidapi-runway', 'local-animated'].includes(providerName)) return localPath;
+  if (['omni', 'veo-ga', 'runway', 'rapidapi-runway', 'hf-zerogpu', 'local-animated'].includes(providerName)) return localPath;
   // Kling / Luma: only a public URL works; local files are skipped honestly.
   if (/^https?:\/\//i.test(localPath)) return localPath;
   return null;
@@ -231,13 +237,13 @@ function referenceImageFor(providerName, character) {
  *  aarzi/provider error par 2 martaba dobara koshish, phir fallback chain. */
 async function generateClipWithRetry(provider, args, jobId, sceneNo, total, providerName) {
   let lastErr;
-  const maxAttempts = hybrid.isPaidProvider(providerName) ? 1 : 3; // paid retry = dohra kharcha, mana hai
+  const maxAttempts = hybrid.isPaidProvider(providerName) ? 1 : 2; // paid retry = dohra kharcha, mana hai
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       return await provider.generateClip(args);
     } catch (err) {
       lastErr = err;
-      if (isQuotaError(err) || ['PROVIDER_NOT_CONFIGURED','NO_VISUAL','VISUAL_VALIDATION_FAILED'].includes(err && err.code)) throw err;
+      if (isQuotaError(err) || ['PROVIDER_NOT_CONFIGURED','PROVIDER_QUOTA','PROVIDER_TIMEOUT','NO_VISUAL','VISUAL_VALIDATION_FAILED'].includes(err && err.code)) throw err;
       if (attempt < maxAttempts) {
         queue.updateProgress(jobId, 10, `scene ${sceneNo}/${total} error, retry ${attempt}/2: ${String(err.message || err).slice(0, 120)}`);
         await new Promise((r) => setTimeout(r, 2000 * attempt));
@@ -286,6 +292,15 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
     if (resolved.demo) {
       queue.updateProgress(job.id, 50, 'demo mode — writing storyboard plan');
       return await runDemoJob(job, project);
+    }
+    if (resolved.unavailable || !resolved.providerName) {
+      const paused = pauseForPaidApproval(job, project,
+        `${resolved.reason} Paid provider sirf aap ki ijazat se chalega; baghair ijazat koi paid request nahi jayegi.`);
+      if (paused) return paused;
+      throw new ProviderError('PROVIDER_NOT_CONFIGURED',
+        `${resolved.reason} Hal: HF_TOKEN (free HF account) Render Environment Variables mein lagayein, ` +
+        'RapidAPI quota reset ka intezaar karein, ya paid provider ki qeemat dekh kar ijazat dein. ' +
+        'Asli MP4 nahi bani, is liye job Successful nahi dikhaya gaya.');
     }
 
     const providerName = resolved.providerName;
@@ -346,6 +361,7 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
           'Ye clip asal AI manzar nahi hai, is liye successful nahi dikhayi jayegi.');
       }
       queue.updateProgress(job.id, pct, `scene ${i + 1}/${scenes.length} visual validation PASS (colours=${visual.metrics.uniqueColours}, edge=${visual.metrics.edgeEnergy})`);
+      markProviderResult(providerName, true);
       updateSceneClip(scene.id, { clip_path: result.clipPath, clip_status: 'done' });
       const info = await probe(result.clipPath).catch(() => ({ width: 0, height: 0 }));
       clips.push({
@@ -450,14 +466,18 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
       tmpDir,
     });
 
-    // Export validation: final MP4 mein asal manzar lazmi hai.
-    const finalVisual = await validateClipVisuals(outputPath);
+    // MP4 verification lazmi: file/size/duration/aspect/motion pass
+    // honay par hi Completed. Slideshow/gradient kabhi success nahi.
+    const finalVisual = await verifyMp4(outputPath, {
+      expectedDurationSec: project.durationSeconds, aspect: project.aspect,
+      requireMotion: hybrid.GENERATIVE_FREE.includes(providerName) || hybrid.isPaidProvider(providerName),
+    });
     if (!finalVisual.ok) {
       const rejected = outputPath.replace(/\.mp4$/, '.rejected.mp4');
       try { fs.renameSync(outputPath, rejected); } catch (_) {}
       throw new ProviderError('VISUAL_VALIDATION_FAILED',
-        `Final video visual validation FAIL: ${finalVisual.reasons.join('; ')}. ` +
-        'Gradient/caption-only file ko successful generation nahi dikhaya gaya.');
+        `Final MP4 verification FAIL: ${finalVisual.reasons.join('; ')}. ` +
+        'Gradient/caption-only/slideshow file ko successful generation nahi dikhaya gaya.');
     }
     updateProject(project.id, {
       status: 'complete',
@@ -467,24 +487,33 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
     queue.updateJob(job.id, { status: 'complete', progress: 100, current_step: `complete — provider: ${providerName}${providerName === 'free-ai-image' ? ' (asal AI-generated manzar, animated; generative motion nahi) — visual validation PASS' : providerName === 'local-animated' ? ' (reference tasveer animated, generative AI nahi) — visual validation PASS' : ' — visual validation PASS'}` });
     return { demo: false, outputPath, providerName, upscaled4K: assembled.upscaled4K || delivered4K };
   } catch (err) {
-    const current = forcedProvider || resolveProvider().providerName;
+    const current = forcedProvider || resolveProvider().providerName || 'none';
+    if (current !== 'none') markProviderResult(current, false, err);
     if (hybrid.isPaidProvider(current)) {
       // Paid fail: automatic retry / doosra paid provider bilkul nahi.
       // Nayi koshish ke liye nayi ijazat lazmi hai.
       err = new Error(`PAID_NO_RETRY: Paid provider ${current} fail hua (${String(err.message || err).slice(0, 200)}). Dobara koshish ke liye nayi ijazat chahiye; free local engine ka option maujood hai.`);
     } else if (err instanceof ProviderError || isQuotaError(err)) {
-      const asalError = isQuotaError(err) && current === 'rapidapi-runway'
+      const asalError = current === 'none' ? String(err.message || err)
+        : isQuotaError(err) && current === 'rapidapi-runway'
         ? `Quota Exceeded: RapidAPI free plan ka quota khatam hai (5 generations/month). Asal error: ${String(err.message || err).slice(0, 220)}. Paisay nahi katay.`
         : `${current} fail hua. Asal error: ${String(err.message || err).slice(0, 300)}`;
       // 1) Doosra FREE generative provider (HF ZeroGPU Wan 2.2).
       // Animated tasveer automatic fallback NAHI hai.
-      if (current !== 'hf-zerogpu' && !triedProviders.includes('hf-zerogpu') && isConfigured('hf-zerogpu')) {
+      if (current !== 'hf-zerogpu' && !triedProviders.includes('hf-zerogpu') && isAvailable('hf-zerogpu')) {
         const reason = `${asalError} Ab doosray free generative provider (HF ZeroGPU Wan 2.2, asli moving video) se koshish ho rahi hai.`;
         queue.updateJob(job.id, { error: reason });
         queue.updateProgress(job.id, 12, reason);
         return await processJob(job.id, 'hf-zerogpu', [...triedProviders, current]);
       }
-      if (current !== 'free-moving-video' && !triedProviders.includes('free-moving-video')) {
+      if (current !== 'rapidapi-runway' && !triedProviders.includes('rapidapi-runway') &&
+          isAvailable('rapidapi-runway') && hybrid.usageThisMonth('rapidapi-runway') < 5) {
+        const reason = `${asalError} Ab doosray configured free provider (RapidAPI Runway) se koshish ho rahi hai.`;
+        queue.updateJob(job.id, { error: reason });
+        queue.updateProgress(job.id, 12, reason);
+        return await processJob(job.id, 'rapidapi-runway', [...triedProviders, current]);
+      }
+      if (current !== 'free-moving-video' && !triedProviders.includes('free-moving-video') && isAvailable('free-moving-video')) {
         const reason = `${asalError} Ab free LTX-Video (asli moving video, $0) se koshish ho rahi hai.`;
         queue.updateJob(job.id, { error: reason });
         queue.updateProgress(job.id, 12, reason);
@@ -514,6 +543,7 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
 
 /** Background worker loop: claim jobs and process them one at a time. */
 function startWorker({ pollMs = 5000 } = {}) {
+  try { queue.recoverStaleJobs(); } catch (_) {}
   let running = false;
   let timer = null;
   let stopped = false;
@@ -524,8 +554,16 @@ function startWorker({ pollMs = 5000 } = {}) {
     if (!job) return;
     running = true;
     try {
-      await processJob(job.id);
+      const timeoutMs = Number(process.env.JOB_TIMEOUT_MS || 25 * 60 * 1000);
+      await Promise.race([
+        processJob(job.id),
+        new Promise((_, reject) => setTimeout(() =>
+          reject(new Error(`JOB_TIMEOUT: job ${Math.round(timeoutMs / 60000)} minute mein mukammal nahi hua (provider queue/quota). Job Failed hai, dobara Retry karein.`)), timeoutMs)),
+      ]);
     } catch (err) {
+      if (/JOB_TIMEOUT/.test(err.message || '')) {
+        try { queue.updateJob(job.id, { status: 'failed', error: err.message, current_step: 'failed (timeout)' }); } catch (_) {}
+      }
       console.error(`[worker] job ${job.id} error:`, err.message);
     } finally {
       running = false;

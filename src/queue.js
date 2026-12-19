@@ -111,7 +111,7 @@ function failJob(id, error) {
   const job = getJob(id);
   if (!job) return { job: null, willRetry: false };
   const message = error instanceof Error ? error.message : String(error);
-  const nonRetryable = /\b429\b|quota|exceeded the monthly|PAID_NO_RETRY/i.test(message);
+  const nonRetryable = /\b429\b|quota|zerogpu|HF_TOKEN|not configured|configured nahi|exceeded the monthly|PAID_NO_RETRY|JOB_TIMEOUT|visual validation FAIL|MP4 verification FAIL|koi asal AI visual nahi ban saka|gradient\/caption-only/i.test(message);
   if (!nonRetryable && job.retries < MAX_RETRIES) {
     const next = updateJob(id, {
       status: 'queued',
@@ -129,11 +129,18 @@ function failJob(id, error) {
   return { job: next, willRetry: false };
 }
 
+const PUBLIC_STATUS = { queued: 'queued', processing: 'processing', scenes_generating: 'processing',
+  voiceover: 'processing', assembling: 'processing', complete: 'completed', demo_complete: 'completed',
+  failed: 'failed', awaiting_paid_approval: 'processing', cancelled: 'failed' };
 function normalize(row) {
   return {
     id: row.id,
     projectId: row.project_id,
     status: row.status,
+    publicStatus: PUBLIC_STATUS[row.status] || row.status,
+    canRetry: ['failed', 'cancelled'].includes(row.status),
+    errorDetails: row.error ? { message: row.error, retries: row.retries, maxRetries: MAX_RETRIES,
+      timeoutMs: Number(process.env.JOB_TIMEOUT_MS || 25 * 60 * 1000) } : null,
     progress: row.progress,
     currentStep: row.current_step,
     error: row.error,
@@ -144,7 +151,19 @@ function normalize(row) {
   };
 }
 
+/** Server restart par processing mein atki jobs wapas queue mein. */
+function recoverStaleJobs() {
+  const db = initDb();
+  const cutoff = new Date(Date.now() - Number(process.env.JOB_TIMEOUT_MS || 25 * 60 * 1000)).toISOString();
+  const r = db.prepare(`UPDATE jobs SET status='queued', error='Server restart/timeout ke baad job dobara queue mein dala gaya',
+    current_step='recovered after restart', updated_at=? WHERE status IN ('processing','scenes_generating','voiceover','assembling') AND updated_at < ?`)
+    .run(nowIso(), cutoff);
+  return r.changes;
+}
+
 module.exports = {
+  recoverStaleJobs,
+  PUBLIC_STATUS,
   createJob,
   getJob,
   getJobByProject,

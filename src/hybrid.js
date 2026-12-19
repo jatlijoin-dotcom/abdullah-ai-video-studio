@@ -7,7 +7,7 @@
  */
 const crypto = require('node:crypto');
 const { initDb, nowIso } = require('./db');
-const { CAPABILITIES, isConfigured, estimateCost, RAPIDAPI_MONTHLY_LIMIT } = require('./providers');
+const { CAPABILITIES, isConfigured, providerAvailability, estimateCost, RAPIDAPI_MONTHLY_LIMIT } = require('./providers');
 
 const FREE_PROVIDERS = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video', 'free-ai-image', 'local-animated'];
 const GENERATIVE_FREE = ['rapidapi-runway', 'hf-zerogpu', 'free-moving-video']; // asli moving video; baaki animated tasveer, sirf user khud chunay to
@@ -39,11 +39,16 @@ function freeStatus() {
       generative: GENERATIVE_FREE.includes(name),
       generativeVideo: GENERATIVE_FREE.includes(name),
       aiVisual: name === 'rapidapi-runway' || name === 'free-ai-image',
-      configured: isConfigured(name),
+      ...providerAvailability(name),
       monthlyLimit: limit,
       usedThisMonthOnThisWebsite: used,
-      remainingFreeCredits: name === 'free-ai-image' ? 'free, rate-limited (1 image/45s per network)' : limit === null ? 'unlimited (local server compute)' : Math.max(0, limit - used),
-      remainingNote: name === 'free-ai-image' ? 'Free AI visual: har scene ki asal AI tasveer animated; generative motion nahi. Rate limit 1 image/45s per network.' : limit === null ? 'Local engine: sirf reference tasveer ke saath; tasveer ke baghair gradient video band hai.'
+      remainingFreeCredits: name === 'free-ai-image' ? 'free, rate-limited (1 image/45s per network)'
+        : name === 'local-animated' ? 'unlimited (local server compute, non-generative)'
+        : (name === 'hf-zerogpu' || name === 'free-moving-video') ? 'HF account ZeroGPU quota (HF_TOKEN lazmi; unlimited nahi)'
+        : Math.max(0, limit - used),
+      remainingNote: name === 'free-ai-image' ? 'Free AI visual: har scene ki asal AI tasveer animated; generative motion nahi. Rate limit 1 image/45s per network.'
+        : name === 'local-animated' ? 'Local engine: sirf reference tasveer ke saath; tasveer ke baghair gradient video band hai.'
+        : (name === 'hf-zerogpu' || name === 'free-moving-video') ? 'HF_TOKEN backend env mein lazmi hai. Token honay par bhi rozana ZeroGPU quota khatam ho sakti hai; tab provider cooldown mein jayega aur asal error dikhega.'
         : 'Ye hisaab sirf is website se ki gayi generations ka hai; RapidAPI account ki asal quota bahar ke use se bhi kam ho sakti hai. Quota khatam ho to HTTP 429 aayega.',
       costUsd: 0,
     };
@@ -54,7 +59,7 @@ function paidStatus() {
     const cap = CAPABILITIES[name];
     return {
       name, label: cap.label, model: cap.model, tier: 'paid', generative: true,
-      configured: isConfigured(name),
+      ...providerAvailability(name),
       rateKnown: Boolean(cap.ratePerSecond),
       costNote: cap.ratePerSecond ? cap.costNote : 'Not Available — verified per-second USD rate nahi hai; qeemat invent nahi ki jayegi aur is provider par paid generation approval se bhi nahi chalegi jab tak rate verify na ho.',
       pricingUrl: cap.pricingUrl, approvalRequired: true,
@@ -150,6 +155,7 @@ function dashboard() {
       FROM jobs j LEFT JOIN projects p ON p.id=j.project_id ORDER BY j.created_at DESC LIMIT 50`).all()
       .map((r) => ({ jobId: r.id, projectId: r.project_id, title: r.title, status: r.status, progress: r.progress,
         currentStep: r.current_step, error: r.error, providerUsed: r.provider_used,
+        publicStatus: require('./queue').PUBLIC_STATUS[r.status] || r.status,
         durationSeconds: r.duration_seconds, quality: r.quality, createdAt: r.created_at }));
   } catch (_) { return []; } })();
   return {

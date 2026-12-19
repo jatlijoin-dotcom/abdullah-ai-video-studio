@@ -16,6 +16,7 @@
  * Asli AI visual (character, manzar, cheezein) mein ye sab zyada hota hai.
  */
 const { spawn } = require('node:child_process');
+const fs = require('fs');
 const { probe } = require('./ffmpeg');
 
 const W = 72;
@@ -120,3 +121,28 @@ async function validateClipVisuals(file, opts = {}) {
 }
 
 module.exports = { validateClipVisuals, analyseFrame };
+
+/** Final MP4 verification: file, size, video stream, duration, aspect,
+ *  aur (generative provider ho to) asal motion. Pass ke baghair job
+ *  kabhi Completed nahi hota. */
+async function verifyMp4(file, opts = {}) {
+  const reasons = [];
+  if (!file || !fs.existsSync(file)) return { ok: false, reasons: ['MP4 file maujood hi nahi hai'], metrics: {} };
+  const size = fs.statSync(file).size;
+  if (size < 50000) reasons.push(`MP4 bohat chhoti hai (${size} bytes)`);
+  let visual;
+  try { visual = await validateClipVisuals(file, { requireMotion: Boolean(opts.requireMotion) }); }
+  catch (e) { return { ok: false, reasons: [`MP4 parhi nahi gayi: ${e.message}`], metrics: { size } }; }
+  reasons.push(...visual.reasons);
+  const m = visual.metrics || {};
+  if (opts.expectedDurationSec && m.duration < Math.max(2, opts.expectedDurationSec * 0.6)) {
+    reasons.push(`MP4 duration ${m.duration}s umeed ${opts.expectedDurationSec}s se bohat kam hai`);
+  }
+  if (opts.aspect && m.width && m.height) {
+    const ratio = m.width / m.height;
+    const want = opts.aspect === '16:9' ? 16 / 9 : 9 / 16;
+    if (Math.abs(ratio - want) > 0.08) reasons.push(`MP4 aspect ${m.width}x${m.height} matlooba ${opts.aspect} nahi hai`);
+  }
+  return { ok: reasons.length === 0, reasons, metrics: { ...m, size } };
+}
+module.exports.verifyMp4 = verifyMp4;
