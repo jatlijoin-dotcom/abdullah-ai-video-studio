@@ -116,7 +116,7 @@ async function refreshHealth() {
       badge.className = 'badge badge-live';
       banner.className = 'banner banner-live';
       banner.innerHTML = h.configuredProvider === 'rapidapi-runway'
-        ? '<strong>Live Mode.</strong> RapidAPI free plan connected hai — mahinay mein sirf 5 generations (8s test = 1, 30s = 4, 60s = 8, yani 60s free quota se zyada hai). Koi card nahi laga, paisay nahi kategay. Quota Exceeded (HTTP 429) aaye to website wazeh message dikha kar khud free local engine se animated MP4 bana degi (generative AI nahi). Google Flow automatic fallback nahi hai — sirf manual prompts miltay hain.'
+        ? '<strong>Live Mode.</strong> RapidAPI free plan connected hai — mahinay mein sirf 5 generations (8s test = 1, 30s = 4, 60s = 8, yani 60s free quota se zyada hai). Koi card nahi laga, paisay nahi kategay. Quota Exceeded (HTTP 429) aaye to asal error dikhega aur website free AI visual provider se asal AI manzar banayegi (animated tasveer, generative motion nahi); woh bhi fail ho to job fail hoga — neela gradient/caption-only video kabhi successful nahi dikhega, visual validation lazmi hai. Google Flow automatic fallback nahi hai — sirf manual prompts miltay hain.'
         : '<strong>Live Mode.</strong> Provider connected hai (' + esc(h.configuredProvider || '') + '). Generate se asli AI video banegi aur paise kharch honge — pehle qeemat zaroor dekhein.';
     }
     homeHealth.textContent =
@@ -130,6 +130,25 @@ async function refreshHealth() {
     homeHealth.textContent = 'Backend se connect nahi ho raha: ' + e.message;
     return null;
   }
+}
+
+/* Provider select: sirf configured + available providers. LTX/Wan
+ * HF_TOKEN ke baghair nahi dikhenge; paid sirf configured ho to, ijazat ke saath. */
+async function loadProviderOptions() {
+  const sel = $('#providerSelect');
+  if (!sel) return;
+  try {
+    const res = await api('/api/settings');
+    const current = sel.value;
+    const opts = ['<option value="auto">Auto — sirf available Free providers ($0)</option>'];
+    (res.providers || []).filter((p) => p.available).forEach((p) => {
+      const paid = ['omni','veo-ga','runway','kling','luma'].includes(p.name);
+      opts.push('<option value="' + esc(p.name) + '">' + (paid ? 'Paid (ijazat lazmi): ' : 'Free: ') +
+        esc(p.label) + (p.generativeVideo ? ' — asli moving video' : ' — animated, generative nahi') + '</option>');
+    });
+    sel.innerHTML = opts.join('');
+    if (current && Array.from(sel.options).some((o) => o.value === current)) sel.value = current;
+  } catch (_) { /* purani list rehne do, backend phir bhi unavailable reject karega */ }
 }
 
 /* ---------- estimate ---------- */
@@ -266,7 +285,7 @@ function showApproval(jobId, projectId, token, approval, message) {
     '<div class="actions">' +
     '<button type="button" class="btn btn-primary" id="approvePaidBtn">Approve &amp; Generate Paid Video</button>' +
     '<button type="button" class="btn btn-secondary" id="cancelPaidBtn">Cancel — No Money Deducted</button>' +
-    '<button type="button" class="btn btn-secondary" id="freeLocalBtn">Free Local Engine use karein ($0)</button>' +
+    '<button type="button" class="btn btn-secondary" id="freeLocalBtn">Free AI Visual use karein ($0)</button>' +
     '</div>';
   $('#approvePaidBtn').addEventListener('click', async () => {
     try {
@@ -304,6 +323,8 @@ async function loadDashboard() {
     const d = await api('/api/dashboard');
     const prov = (x) => '<div class="list-item"><h3>' + esc(x.label) + '</h3>' +
       '<p class="meta">Model: ' + esc(x.model) + '<br>Configured: ' + (x.configured ? 'Yes' : 'No') +
+      ' · Available: ' + (x.available ? 'Yes' : 'No') +
+      (x.availabilityReason ? '<br>' + esc(x.availabilityReason) : '') +
       (x.tier === 'free' ? '<br>Remaining Free Credits: <strong>' + esc(x.remainingFreeCredits) + '</strong>' +
         (x.monthlyLimit ? ' (limit ' + x.monthlyLimit + '/month, is website se used ' + x.usedThisMonthOnThisWebsite + ')' : '') +
         '<br><span class="muted">' + esc(x.remainingNote || '') + '</span>'
@@ -371,7 +392,7 @@ function pollJob(jobId, projectId) {
     try {
       const r = await api('/api/jobs/' + encodeURIComponent(jobId));
       const job = r.job;
-      setJobBox('Status: ' + job.status, job.progress || 0, job.currentStep || '');
+      setJobBox('Status: ' + (job.publicStatus || job.status), job.progress || 0, job.currentStep || '');
       if (job.status === 'awaiting_paid_approval') {
         clearInterval(pollTimer); pollTimer = null;
         setJobBox('Free quota khatam — paid ijazat chahiye', job.progress || 0, job.currentStep || '');
@@ -389,7 +410,7 @@ function pollJob(jobId, projectId) {
       } else if (job.status === 'failed') {
         clearInterval(pollTimer);
         pollTimer = null;
-        showCreateError('Job fail ho gaya: ' + (job.error || 'koi wajah nahi mili'));
+        showCreateError('Job Failed: ' + (job.error || 'koi wajah nahi mili') + ' — History tab se Retry kar sakte hain.');
       }
     } catch (e) {
       clearInterval(pollTimer);
@@ -586,12 +607,23 @@ async function loadHistory() {
       return;
     }
     list.innerHTML = jobs.map((j) => (
-      '<div class="list-item"><p>' + statusPill(j.status) +
+      '<div class="list-item"><p>' + statusPill(j.publicStatus || j.status) +
       ' <strong>' + (j.progress || 0) + '%</strong></p>' +
       '<p class="meta">' + esc(j.currentStep || '') + '</p>' +
       '<p class="meta">Job: ' + esc(j.id) + '<br>Project: ' + esc(j.projectId) +
-      '<br>' + fmtDate(j.createdAt) + (j.error ? '<br>Error: ' + esc(j.error) : '') + '</p></div>'
+      '<br>' + fmtDate(j.createdAt) + (j.error ? '<br>Error: ' + esc(j.error) : '') + '</p>' +
+      (j.canRetry ? '<p><button type="button" class="btn btn-secondary" data-retry-job="' + esc(j.id) + '">Retry karein (Free Auto)</button></p>' : '') + '</div>'
     )).join('');
+    list.querySelectorAll('[data-retry-job]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+          await api('/api/jobs/' + encodeURIComponent(b.getAttribute('data-retry-job')) + '/retry',
+            { method: 'POST', body: JSON.stringify({ provider: 'auto' }) });
+          loadHistory();
+        } catch (e) { window.alert('Retry nahi hua: ' + e.message); b.disabled = false; }
+      });
+    });
   } catch (e) {
     list.innerHTML = '<p class="error">History nahi mili: ' + esc(e.message) + '</p>';
   }
@@ -609,7 +641,10 @@ async function loadSettingsTab() {
     providersEl.innerHTML = providers.map((p) => (
       '<div class="list-item"><h3>' + esc(p.label || p.name) + '</h3>' +
       '<p class="meta">Model: ' + esc(p.model || '—') + '</p>' +
-      '<p class="meta">Configured: ' + (p.configured ? 'Yes' : 'No') + '</p>' +
+      '<p class="meta">Configured: ' + (p.configured ? 'Yes' : 'No') +
+      ' · Available: ' + (p.available ? 'Yes' : 'No') +
+      '<br>Tested: ' + esc(p.tested || '—') +
+      (p.availabilityReason ? '<br>' + esc(p.availabilityReason) : '') + '</p>' +
       (p.pricingUrl ? '<p><a href="' + esc(p.pricingUrl) + '" target="_blank" rel="noopener">Pricing page</a></p>' : '') +
       '</div>'
     )).join('') || '<p class="muted">Koi provider nahi mila.</p>';
@@ -713,6 +748,7 @@ function init() {
 
   refreshHealth();
   loadCharacterOptions();
+  loadProviderOptions();
 }
 
 init();
