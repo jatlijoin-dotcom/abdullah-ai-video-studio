@@ -28,7 +28,7 @@ const {
   updateSceneClip,
   projectDir,
 } = require('./projects');
-const { getProvider, isConfigured, isAvailable, providerAvailability, markProviderResult } = require('./providers');
+const { getProvider, isConfigured, isAvailable, providerAvailability, markProviderResult, isPictureProvider, isGenerativeVideoProvider } = require('./providers');
 const { ProviderError } = require('./providers/base');
 const { generateVoiceover } = require('./voiceover');
 const { getMusicBed } = require('./music');
@@ -59,7 +59,7 @@ function resolveProvider() {
   }
   if (isDemoMode()) {
     return { demo: true, providerName: null,
-      reason: 'DEMO_MODE=true hai — storyboard plan banega, video nahi. Asal AI visual ke liye DEMO_MODE=false karein (free AI visual provider key ke baghair chalta hai)' };
+      reason: 'DEMO_MODE=true hai — storyboard plan banega, video nahi. Asli moving video ke liye DEMO_MODE=false aur generative provider chahiye; tasveer animated band hai' };
   }
   const db = initDb();
   const row = db.prepare("SELECT value FROM settings WHERE key = 'provider'").get();
@@ -227,7 +227,7 @@ async function runDemoJob(job, project, reasonOverride) {
 function referenceImageFor(providerName, character) {
   if (!character) return null;
   const localPath = character.image_path;
-  if (['omni', 'veo-ga', 'runway', 'rapidapi-runway', 'hf-zerogpu', 'local-animated'].includes(providerName)) return localPath;
+  if (['omni', 'veo-ga', 'runway', 'rapidapi-runway', 'hf-zerogpu'].includes(providerName)) return localPath;
   // Kling / Luma: only a public URL works; local files are skipped honestly.
   if (/^https?:\/\//i.test(localPath)) return localPath;
   return null;
@@ -268,15 +268,22 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
 
   let hasReferenceImage = false;
   try {
+    // PICTURE PROVIDER BAND: purana queued job / explicit select bhi
+    // kabhi Completed nahi hoga — seedha Failed, koi fallback nahi.
+    const pictureAsked = isPictureProvider(forcedProvider) ? forcedProvider
+      : (!forcedProvider && isPictureProvider(job.providerUsed) ? job.providerUsed : null);
+    if (pictureAsked) {
+      throw new ProviderError('PICTURE_PROVIDER_DISABLED',
+        `Tasveer animated karne wala provider (${pictureAsked}) band hai. Ye asli moving AI video nahi hai, is liye job Failed hai aur Completed kabhi nahi hoga. Sirf asli generative moving provider par video banegi; quota khatam ho to bhi job Failed hoga, picture fallback nahi chalega.`);
+    }
     // ---- Demo Mode: storyboard + plan only, never a fake video. ----
-    if (!forcedProvider && ['local-animated','free-ai-image'].includes(job.providerUsed)) forcedProvider = job.providerUsed;
     // Approved paid job: provider_used mein paid provider set hota hai.
     if (!forcedProvider && job.providerUsed && hybrid.isPaidProvider(job.providerUsed)) {
       const ap = hybrid.getApprovalByJob(job.id);
       if (ap && ap.status === 'approved') forcedProvider = job.providerUsed;
     }
-    // Free providers pehle (RapidAPI quota, phir free AI visual). Paid
-    // approval sirf tab jab free asal visual bhi na ban sakay (catch mein).
+    // Free generative pehle. Paid approval sirf tab jab free generative
+    // quota khatam ho (catch mein); picture fallback kabhi nahi.
     const resolved = forcedProvider
       ? { demo: false, providerName: forcedProvider }
       : resolveProvider();
@@ -353,7 +360,7 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
         storyPrompt: project.prompt,
       }, job.id, i + 1, scenes.length, providerName);
       // VISUAL VALIDATION: asal manzar hai ya gradient/caption-only?
-      const visual = await validateClipVisuals(result.clipPath, { requireMotion: hybrid.GENERATIVE_FREE ? hybrid.GENERATIVE_FREE.includes(providerName) : ['rapidapi-runway','hf-zerogpu','free-moving-video'].includes(providerName) });
+      const visual = await validateClipVisuals(result.clipPath, { requireMotion: true }); // Completed sirf asli motion par
       if (!visual.ok) {
         throw new ProviderError('VISUAL_VALIDATION_FAILED',
           `Scene ${i + 1} visual validation FAIL (${providerName}): ${visual.reasons.join('; ')}. ` +
@@ -470,7 +477,7 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
     // honay par hi Completed. Slideshow/gradient kabhi success nahi.
     const finalVisual = await verifyMp4(outputPath, {
       expectedDurationSec: project.durationSeconds, aspect: project.aspect,
-      requireMotion: hybrid.GENERATIVE_FREE.includes(providerName) || hybrid.isPaidProvider(providerName),
+      requireMotion: true, // picture/slideshow final MP4 kabhi Completed nahi
     });
     if (!finalVisual.ok) {
       const rejected = outputPath.replace(/\.mp4$/, '.rejected.mp4');
@@ -479,20 +486,29 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
         `Final MP4 verification FAIL: ${finalVisual.reasons.join('; ')}. ` +
         'Gradient/caption-only/slideshow file ko successful generation nahi dikhaya gaya.');
     }
+    if (!isGenerativeVideoProvider(providerName)) {
+      throw new ProviderError('PICTURE_PROVIDER_DISABLED',
+        `Provider ${providerName} asli generative moving video nahi hai — job Completed nahi ho sakta.`);
+    }
     updateProject(project.id, {
       status: 'complete',
       output_path: outputPath,
       upscaled_4k: assembled.upscaled4K || delivered4K ? 1 : 0,
     });
-    queue.updateJob(job.id, { status: 'complete', progress: 100, current_step: `complete — provider: ${providerName}${providerName === 'free-ai-image' ? ' (asal AI-generated manzar, animated; generative motion nahi) — visual validation PASS' : providerName === 'local-animated' ? ' (reference tasveer animated, generative AI nahi) — visual validation PASS' : ' — visual validation PASS'}` });
+    queue.updateJob(job.id, { status: 'complete', progress: 100, current_step: `complete — provider: ${providerName} (asli generative moving video) — motion validation PASS` });
     return { demo: false, outputPath, providerName, upscaled4K: assembled.upscaled4K || delivered4K };
   } catch (err) {
+    if (err && err.code === 'PICTURE_PROVIDER_DISABLED') {
+      queue.updateJob(job.id, { status: 'failed', error: err.message, current_step: 'failed — picture provider band hai' });
+      updateProject(project.id, { status: 'failed', error: err.message });
+      throw err;
+    }
     const current = forcedProvider || resolveProvider().providerName || 'none';
     if (current !== 'none') markProviderResult(current, false, err);
     if (hybrid.isPaidProvider(current)) {
       // Paid fail: automatic retry / doosra paid provider bilkul nahi.
       // Nayi koshish ke liye nayi ijazat lazmi hai.
-      err = new Error(`PAID_NO_RETRY: Paid provider ${current} fail hua (${String(err.message || err).slice(0, 200)}). Dobara koshish ke liye nayi ijazat chahiye; free local engine ka option maujood hai.`);
+      err = new Error(`PAID_NO_RETRY: Paid provider ${current} fail hua (${String(err.message || err).slice(0, 200)}). Dobara koshish ke liye nayi ijazat chahiye; picture fallback band hai.`);
     } else if (err instanceof ProviderError || isQuotaError(err)) {
       const asalError = current === 'none' ? String(err.message || err)
         : isQuotaError(err) && current === 'rapidapi-runway'
@@ -525,8 +541,7 @@ async function processJob(jobId, forcedProvider = null, triedProviders = []) {
           `${asalError} Free generative providers khatam/configured nahi. Paid provider sirf aap ki ijazat se chalega.`);
         if (paused) return paused;
       }
-      // 3) Animated tasveer automatic NAHI banegi. User khud chunay to
-      // alag button/provider se ban sakti hai, AI video keh kar nahi.
+      // 3) Animated tasveer KABHI nahi banegi — Auto, explicit, retry, sab band.
       // 4) Kuch nahi bana: wazeh FAIL, jhooti kamyabi nahi.
       err = new Error(`${asalError} Asli moving AI video nahi ban saki, is liye slideshow ko successful nahi dikhaya gaya. ` +
         'Hal: HF_TOKEN (free HF account) Render env mein lagayein taake ZeroGPU Wan 2.2 chalay, RapidAPI quota reset ka intezaar karein, ya paid provider ki qeemat dekh kar ijazat dein.');
