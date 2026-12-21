@@ -67,7 +67,7 @@ router.get('/hey-lover/health', (req, res) => {
   });
 });
 
-router.post('/hey-lover/chat', async (req, res) => {
+function trimStory(text) { const words = text.split(/\s+/).filter(Boolean); if (words.length <= 150) return text; const cut = words.slice(0, 150).join(' '); const end = Math.max(cut.lastIndexOf('۔'), cut.lastIndexOf('.'), cut.lastIndexOf('!'), cut.lastIndexOf('?')); const trimmed = end > 0 ? cut.slice(0, end + 1) : cut; return trimmed.split(/\s+/).filter(Boolean).length >= 120 ? trimmed : cut; } router.post('/hey-lover/chat', async (req, res) => {
   const startedAt = Date.now();
   const key = geminiKey();
   if (!key) return res.status(503).json({ error: 'Backend par Gemini key set nahi hai.' });
@@ -81,7 +81,7 @@ router.post('/hey-lover/chat', async (req, res) => {
   const memories = Array.isArray(req.body.memories) ? req.body.memories.slice(0, 20).join('; ') : '';
   const lengthRule = story
     ? 'User asked for a story (kahani): tell one complete story in Urdu script, '
-      + 'between 120 and 150 words, aim for about 130 words, with a clear beginning, '
+      + 'between 120 and 150 words, aim for about 125 words and never exceed 150 words, with a clear beginning, '
       + 'middle and sweet end. Only the story: no intro, no heading, no follow-up question. '
     : 'Short natural sentences (2-4) with Urdu punctuation, sometimes end with a soft follow-up question. ';
   const system = 'You are Hey Lover, a caring female AI companion inside ABDULLAH AI AGENT. '
@@ -122,7 +122,7 @@ router.post('/hey-lover/chat', async (req, res) => {
         if (r.ok) {
           const data = await r.json();
           const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
-          const text = parts.map((part) => part.text || '').join('').trim();
+          const rawText = parts.map((part) => part.text || '').join('').trim(); const text = story ? trimStory(rawText) : rawText;
           if (text) {
             return res.json({
               reply: text,
