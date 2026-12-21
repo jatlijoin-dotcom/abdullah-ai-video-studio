@@ -7,7 +7,7 @@ const router = express.Router();
 const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const MAX_ATTEMPTS_PER_MODEL = 2;
 // Minimal thinking ke saath jawab jaldi aata hai, lamba timeout nahi chahiye.
-const REQUEST_TIMEOUT_MS = 15000;
+const REQUEST_TIMEOUT_MS = 12000;const STORY_TIMEOUT_MS = 20000;
 const STORY_PATTERN = /\b(kahani|story|qissa|afsana|tale)\b|کہانی|قصہ|افسانہ/i;
 
 function geminiKey() {
@@ -16,8 +16,8 @@ function geminiKey() {
 
 function chatModels() {
   const models = [
-    process.env.GEMINI_CHAT_MODEL || 'gemini-2.0-flash',
-    'gemini-2.0-flash-lite',
+    process.env.GEMINI_CHAT_MODEL || 'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
   ];
   return [...new Set(models.filter(Boolean))];
 }
@@ -116,7 +116,7 @@ router.post('/hey-lover/chat', async (req, res) => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
           body: JSON.stringify({ contents, generationConfig }),
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          signal: AbortSignal.timeout(story ? STORY_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
         });
         last = r.status;
         if (r.ok) {
