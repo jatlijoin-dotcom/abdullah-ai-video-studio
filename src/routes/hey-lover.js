@@ -81,7 +81,7 @@ router.post('/hey-lover/chat', async (req, res) => {
   const memories = Array.isArray(req.body.memories) ? req.body.memories.slice(0, 20).join('; ') : '';
   const lengthRule = story
     ? 'User asked for a story (kahani): tell one complete story in Urdu script, '
-      + 'between 120 and 150 words, aim for about 135 words, with a clear beginning, '
+      + 'between 120 and 150 words, aim for about 130 words, with a clear beginning, '
       + 'middle and sweet end. Only the story: no intro, no heading, no follow-up question. '
     : 'Short natural sentences (2-4) with Urdu punctuation, sometimes end with a soft follow-up question. ';
   const system = 'You are Hey Lover, a caring female AI companion inside ABDULLAH AI AGENT. '
