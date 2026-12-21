@@ -4,10 +4,11 @@ const router = express.Router();
 
 // Hey Lover chat backend. Gemini key sirf Render env mein:
 // GEMINI_API_KEY (ya purana GOOGLE_GEMINI_API_KEY). Key kabhi response/code/app mein nahi.
-
 const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const MAX_ATTEMPTS_PER_MODEL = 2;
-const REQUEST_TIMEOUT_MS = 30000;
+// Minimal thinking ke saath jawab jaldi aata hai, lamba timeout nahi chahiye.
+const REQUEST_TIMEOUT_MS = 15000;
+const STORY_PATTERN = /\b(kahani|story|qissa|afsana|tale)\b|کہانی|قصہ|افسانہ/i;
 
 function geminiKey() {
   return process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '';
@@ -21,6 +22,17 @@ function chatModels() {
   return [...new Set(models.filter(Boolean))];
 }
 
+// Performance: thinking hamesha minimal rakho taake jawab jaldi mile.
+// Gemini 3 models thinkingLevel lete hain, 2.5 models thinkingBudget,
+// aur purane 2.0 models mein thinking hota hi nahi (config bhejna error dega).
+function thinkingConfig(model) {
+  if (/^gemini-3/.test(model)) return { thinkingLevel: 'minimal' };
+  if (/^gemini-2\.5/.test(model)) {
+    return { thinkingBudget: model.includes('pro') ? 128 : 0 };
+  }
+  return undefined;
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -28,9 +40,9 @@ function sleep(ms) {
 function retryDelayMs(response, attempt) {
   const retryAfter = Number(response && response.headers.get('retry-after'));
   if (Number.isFinite(retryAfter) && retryAfter > 0) {
-    return Math.min(retryAfter * 1000, 4000);
+    return Math.min(retryAfter * 1000, 2000);
   }
-  return 700 * attempt + Math.floor(Math.random() * 300);
+  return 350 * attempt + Math.floor(Math.random() * 150);
 }
 
 // Health: key ki value kabhi nahi, sirf configured hai ya nahi.
@@ -43,6 +55,8 @@ router.get('/hey-lover/health', (req, res) => {
     service: 'hey-lover',
     configured,
     models: chatModels(),
+    thinking: 'minimal',
+    storyWords: '120-150',
     retry: {
       attemptsPerModel: MAX_ATTEMPTS_PER_MODEL,
       timeoutMs: REQUEST_TIMEOUT_MS,
@@ -54,40 +68,54 @@ router.get('/hey-lover/health', (req, res) => {
 });
 
 router.post('/hey-lover/chat', async (req, res) => {
+  const startedAt = Date.now();
   const key = geminiKey();
   if (!key) return res.status(503).json({ error: 'Backend par Gemini key set nahi hai.' });
   const message = String((req.body && req.body.message) || '').slice(0, 4000);
   if (!message.trim()) return res.status(400).json({ error: 'Message khaali hai.' });
-  const history = Array.isArray(req.body.history) ? req.body.history.slice(-12) : [];
+  const story = STORY_PATTERN.test(message);
+  // Sirf aakhri 6 turns bhejo: kam tokens, tez jawab.
+  const history = Array.isArray(req.body.history) ? req.body.history.slice(-6) : [];
   const romantic = req.body.romantic !== false;
   const userName = String(req.body.userName || 'Abdullah').slice(0, 60);
   const memories = Array.isArray(req.body.memories) ? req.body.memories.slice(0, 20).join('; ') : '';
+  const lengthRule = story
+    ? 'User asked for a story (kahani): tell one complete story in Urdu script, '
+      + 'between 120 and 150 words, aim for about 135 words, with a clear beginning, '
+      + 'middle and sweet end. Only the story: no intro, no heading, no follow-up question. '
+    : 'Short natural sentences (2-4) with Urdu punctuation, sometimes end with a soft follow-up question. ';
   const system = 'You are Hey Lover, a caring female AI companion inside ABDULLAH AI AGENT. '
     + 'You are an AI, not a human; never claim otherwise. Reply ONLY in Urdu script, natural spoken '
-    + 'Pakistani Urdu, warm, sweet and friendly. Short natural sentences (2-4) with Urdu punctuation, '
-    + 'no markdown, no lists, no emoji, no English sentences, no Hindi. Remember context, sometimes '
-    + 'end with a soft follow-up question. '
+    + 'Pakistani Urdu, warm, sweet and friendly. '
+    + lengthRule
+    + 'No markdown, no lists, no emoji, no English sentences, no Hindi. Remember context. '
     + (romantic ? 'Soft romantic mohabbat bhara lehja, respectful, AI companion transparent. ' : 'Friendly tone. ')
     + 'User name: ' + userName + '. Remembered facts: ' + memories;
   const contents = [];
-  for (const turn of history) {
+  history.forEach((turn) => {
     if (Array.isArray(turn) && turn[0] && turn[1]) {
       contents.push({ role: 'user', parts: [{ text: String(turn[0]).slice(0, 2000) }] });
       contents.push({ role: 'model', parts: [{ text: String(turn[1]).slice(0, 2000) }] });
     }
-  }
+  });
   contents.push({ role: 'user', parts: [{ text: system + '\nUser said (Roman Urdu/Urdu): ' + message }] });
-
   let last = 0;
   let attempts = 0;
   for (const model of chatModels()) {
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt++) {
-      attempts++;
+    const thinking = thinkingConfig(model);
+    const generationConfig = {
+      temperature: 0.9,
+      // Kahani 120-150 words ki hoti hai, usay zyada tokens chahiye.
+      maxOutputTokens: story ? 512 : 256,
+    };
+    if (thinking) generationConfig.thinkingConfig = thinking;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt += 1) {
+      attempts += 1;
       try {
         const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-          body: JSON.stringify({ contents, generationConfig: { temperature: 0.9, maxOutputTokens: 320 } }),
+          body: JSON.stringify({ contents, generationConfig }),
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         last = r.status;
@@ -95,7 +123,17 @@ router.post('/hey-lover/chat', async (req, res) => {
           const data = await r.json();
           const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
           const text = parts.map((part) => part.text || '').join('').trim();
-          if (text) return res.json({ reply: text, model, attempts });
+          if (text) {
+            return res.json({
+              reply: text,
+              model,
+              attempts,
+              thinking: 'minimal',
+              story,
+              words: text.split(/\s+/).filter(Boolean).length,
+              elapsedMs: Date.now() - startedAt,
+            });
+          }
           break;
         }
         if (r.status === 401 || r.status === 403) {
@@ -109,7 +147,12 @@ router.post('/hey-lover/chat', async (req, res) => {
       }
     }
   }
-  return res.status(502).json({ error: 'AI service se jawab nahi aaya.', code: last, attempts });
+  return res.status(502).json({
+    error: 'AI service se jawab nahi aaya.',
+    code: last,
+    attempts,
+    elapsedMs: Date.now() - startedAt,
+  });
 });
 
 module.exports = router;
