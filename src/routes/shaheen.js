@@ -39,15 +39,32 @@ function thinkingFor(model) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// v10 speed: status sawal fast mode — chhota context/history/output, pehla
+// token jaldi. Lamba creative kaam (script/SEO likhna) normal mode.
+function isFast(req) {
+  if (req.body && req.body.fast === true) return true;
+  const m = String((req.body && req.body.message) || '');
+  return m.length <= 160 && /(status|ready|complete|kahan tak|dikhao|batao|hai\?|hain\?|ہے|ہیں|اسٹیٹس|تیار)/i.test(m);
+}
+function trimReq(req) {
+  const fast = isFast(req);
+  return {
+    fast,
+    message: String(req.body.message || '').slice(0, fast ? 600 : 4000),
+    agent: String(req.body.agent || 'AI Manager').slice(0, 80),
+    systemIn: String(req.body.system || '').slice(0, fast ? 1200 : 3000),
+    context: String(req.body.context || '').slice(0, fast ? 1000 : 2500),
+    history: (Array.isArray(req.body.history) ? req.body.history.slice(fast ? -2 : -4) : []),
+    maxTokens: fast ? 180 : 350,
+    histChars: fast ? 300 : 500,
+  };
+}
+
 router.post('/shaheen/chat', async (req, res) => {
   const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '';
   if (!key) return res.status(503).json({ error: 'Backend par Gemini key set nahi hai.' });
-  const message = String((req.body && req.body.message) || '').slice(0, 4000);
+  const { fast, message, agent, systemIn, context, history, maxTokens, histChars } = trimReq(req);
   if (!message.trim()) return res.status(400).json({ error: 'Message khaali hai.' });
-  const agent = String(req.body.agent || 'AI Manager').slice(0, 80);
-  const systemIn = String(req.body.system || '').slice(0, 6000);
-  const context = String(req.body.context || '').slice(0, 4000);
-  const history = Array.isArray(req.body.history) ? req.body.history.slice(-6) : [];
   const system = 'You are ' + agent + ' in SHAHEEN AI AGENT, the professional AI production '
     + 'team for the YouTube channel Abdullah Ki Duniya. The user is Sir, the owner. '
     + 'You are NOT Hey Lover and NOT a romantic companion; never use romantic, soft or '
@@ -63,8 +80,8 @@ router.post('/shaheen/chat', async (req, res) => {
   const contents = [];
   for (const turn of history) {
     if (Array.isArray(turn) && turn[0] && turn[1]) {
-      contents.push({ role: 'user', parts: [{ text: String(turn[0]).slice(0, 800) }] });
-      contents.push({ role: 'model', parts: [{ text: String(turn[1]).slice(0, 800) }] });
+      contents.push({ role: 'user', parts: [{ text: String(turn[0]).slice(0, histChars) }] });
+      contents.push({ role: 'model', parts: [{ text: String(turn[1]).slice(0, histChars) }] });
     }
   }
   contents.push({ role: 'user', parts: [{ text: message }] });
@@ -75,7 +92,7 @@ router.post('/shaheen/chat', async (req, res) => {
     let useThinking = true;
     for (let attempt = 0; attempt < 1; attempt++) {
       attempts++;
-      const generationConfig = { temperature: 0.7, maxOutputTokens: 350 };
+      const generationConfig = { temperature: fast ? 0.3 : 0.7, maxOutputTokens: maxTokens };
       const thinking = useThinking ? thinkingFor(model) : null;
       if (thinking) generationConfig.thinkingConfig = thinking;
       try {
@@ -87,7 +104,7 @@ router.post('/shaheen/chat', async (req, res) => {
             contents,
             generationConfig,
           }),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(fast ? 12000 : 15000),
         });
         last = r.status;
         if (r.ok) {
@@ -121,12 +138,8 @@ router.post('/shaheen/chat', async (req, res) => {
 router.post('/shaheen/chat-stream', async (req, res) => {
   const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '';
   if (!key) return res.status(503).json({ error: 'Backend par Gemini key set nahi hai.' });
-  const message = String((req.body && req.body.message) || '').slice(0, 4000);
+  const { fast, message, agent, systemIn, context, history, maxTokens, histChars } = trimReq(req);
   if (!message.trim()) return res.status(400).json({ error: 'Message khaali hai.' });
-  const agent = String(req.body.agent || 'AI Manager').slice(0, 80);
-  const systemIn = String(req.body.system || '').slice(0, 6000);
-  const context = String(req.body.context || '').slice(0, 4000);
-  const history = Array.isArray(req.body.history) ? req.body.history.slice(-6) : [];
   const system = 'You are ' + agent + ' in SHAHEEN AI AGENT, professional AI production '
     + 'team for Abdullah Ki Duniya. User is Sir, the owner. NOT Hey Lover, no romantic '
     + 'tone. Professional office tone. Urdu script, natural Pakistani Urdu. Pehle jumlay '
@@ -136,48 +149,59 @@ router.post('/shaheen/chat-stream', async (req, res) => {
   const contents = [];
   for (const turn of history) {
     if (Array.isArray(turn) && turn[0] && turn[1]) {
-      contents.push({ role: 'user', parts: [{ text: String(turn[0]).slice(0, 800) }] });
-      contents.push({ role: 'model', parts: [{ text: String(turn[1]).slice(0, 800) }] });
+      contents.push({ role: 'user', parts: [{ text: String(turn[0]).slice(0, histChars) }] });
+      contents.push({ role: 'model', parts: [{ text: String(turn[1]).slice(0, histChars) }] });
     }
   }
   contents.push({ role: 'user', parts: [{ text: message }] });
-  const model = models()[0];
-  const generationConfig = { temperature: 0.6, maxOutputTokens: 350 };
-  const thinking = thinkingFor(model);
-  if (thinking) generationConfig.thinkingConfig = thinking;
-  let upstream;
+  // v10: SSE headers + ping FORAN — client ko khamoshi nahi, proxy timeout nahi.
+  // Upstream 18s mein pehla chunk na de to doosra model try.
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.write(': shaheen-stream-open\n\n');
+  const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch (e) {} }, 5000);
+  let sentAny = false; let usedModel = '';
   try {
-    upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig }),
-      signal: AbortSignal.timeout(30000),
-    });
-  } catch (e) { return res.status(502).json({ error: 'AI service se jawab nahi aaya.' }); }
-  if (!upstream.ok || !upstream.body) return res.status(502).json({ error: 'AI service error ' + upstream.status });
-  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-  const reader = upstream.body.getReader();
-  const dec = new TextDecoder();
-  let buf = '';
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let idx;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).trim(); buf = buf.slice(idx + 1);
-        if (!line.startsWith('data:')) continue;
-        try {
-          const data = JSON.parse(line.slice(5).trim());
-          const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
-          const text = parts.map((p) => p.text || '').join('');
-          if (text) res.write('data: ' + JSON.stringify({ t: text }) + '\n\n');
-        } catch (e) { /* adhoora chunk chhoro */ }
-      }
+    for (const model of models()) {
+      if (sentAny) break;
+      const generationConfig = { temperature: fast ? 0.3 : 0.6, maxOutputTokens: maxTokens };
+      const thinking = thinkingFor(model);
+      if (thinking) generationConfig.thinkingConfig = thinking;
+      let upstream;
+      try {
+        upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig }),
+          signal: AbortSignal.timeout(fast ? 18000 : 25000),
+        });
+      } catch (e) { continue; }
+      if (!upstream.ok || !upstream.body) continue;
+      usedModel = model;
+      const reader = upstream.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, idx).trim(); buf = buf.slice(idx + 1);
+            if (!line.startsWith('data:')) continue;
+            try {
+              const data = JSON.parse(line.slice(5).trim());
+              const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+              const text = parts.map((pp) => pp.text || '').join('');
+              if (text) { sentAny = true; res.write('data: ' + JSON.stringify({ t: text }) + '\n\n'); }
+            } catch (e) { /* adhoora chunk chhoro */ }
+          }
+        }
+      } catch (e) { /* stream toota; chunk aa chuka ho to wahi kaafi */ }
     }
-  } catch (e) { /* stream beech mein toota — jo aaya woh bhej diya */ }
-  res.write('data: ' + JSON.stringify({ done: true, model }) + '\n\n');
+  } finally { clearInterval(ping); }
+  if (!sentAny) res.write('data: ' + JSON.stringify({ error: 'AI service se jawab nahi aaya, dobara bolo Sir.' }) + '\n\n');
+  res.write('data: ' + JSON.stringify({ done: true, model: usedModel, fast }) + '\n\n');
   res.end();
 });
 
