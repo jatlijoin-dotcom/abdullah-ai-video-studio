@@ -73,9 +73,9 @@ router.post('/shaheen/chat', async (req, res) => {
   let attempts = 0;
   for (const model of models()) {
     let useThinking = true;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 1; attempt++) {
       attempts++;
-      const generationConfig = { temperature: 0.7, maxOutputTokens: 700 };
+      const generationConfig = { temperature: 0.7, maxOutputTokens: 350 };
       const thinking = useThinking ? thinkingFor(model) : null;
       if (thinking) generationConfig.thinkingConfig = thinking;
       try {
@@ -87,7 +87,7 @@ router.post('/shaheen/chat', async (req, res) => {
             contents,
             generationConfig,
           }),
-          signal: AbortSignal.timeout(25000),
+          signal: AbortSignal.timeout(15000),
         });
         last = r.status;
         if (r.ok) {
@@ -114,6 +114,71 @@ router.post('/shaheen/chat', async (req, res) => {
     }
   }
   return res.status(502).json({ error: 'AI service se jawab nahi aaya.', code: last });
+});
+
+// v9.1 streaming: Gemini streamGenerateContent -> SSE. Pehla jumla jaldi
+// phone par pohonchta hai, TTS wahi se bolna shuru kar deta hai.
+router.post('/shaheen/chat-stream', async (req, res) => {
+  const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '';
+  if (!key) return res.status(503).json({ error: 'Backend par Gemini key set nahi hai.' });
+  const message = String((req.body && req.body.message) || '').slice(0, 4000);
+  if (!message.trim()) return res.status(400).json({ error: 'Message khaali hai.' });
+  const agent = String(req.body.agent || 'AI Manager').slice(0, 80);
+  const systemIn = String(req.body.system || '').slice(0, 6000);
+  const context = String(req.body.context || '').slice(0, 4000);
+  const history = Array.isArray(req.body.history) ? req.body.history.slice(-6) : [];
+  const system = 'You are ' + agent + ' in SHAHEEN AI AGENT, professional AI production '
+    + 'team for Abdullah Ki Duniya. User is Sir, the owner. NOT Hey Lover, no romantic '
+    + 'tone. Professional office tone. Urdu script, natural Pakistani Urdu. Pehle jumlay '
+    + 'mein seedha asal jawab. Generic filler bilkul nahi. Project data hi sach hai, '
+    + 'invent na karo. Mukhtasar jawab: pehle 2-3 jumlay bolne ke liye, phir chhoti report. '
+    + systemIn + (context ? '\nAsal project data: ' + context : '');
+  const contents = [];
+  for (const turn of history) {
+    if (Array.isArray(turn) && turn[0] && turn[1]) {
+      contents.push({ role: 'user', parts: [{ text: String(turn[0]).slice(0, 800) }] });
+      contents.push({ role: 'model', parts: [{ text: String(turn[1]).slice(0, 800) }] });
+    }
+  }
+  contents.push({ role: 'user', parts: [{ text: message }] });
+  const model = models()[0];
+  const generationConfig = { temperature: 0.6, maxOutputTokens: 350 };
+  const thinking = thinkingFor(model);
+  if (thinking) generationConfig.thinkingConfig = thinking;
+  let upstream;
+  try {
+    upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig }),
+      signal: AbortSignal.timeout(30000),
+    });
+  } catch (e) { return res.status(502).json({ error: 'AI service se jawab nahi aaya.' }); }
+  if (!upstream.ok || !upstream.body) return res.status(502).json({ error: 'AI service error ' + upstream.status });
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+  const reader = upstream.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).trim(); buf = buf.slice(idx + 1);
+        if (!line.startsWith('data:')) continue;
+        try {
+          const data = JSON.parse(line.slice(5).trim());
+          const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+          const text = parts.map((p) => p.text || '').join('');
+          if (text) res.write('data: ' + JSON.stringify({ t: text }) + '\n\n');
+        } catch (e) { /* adhoora chunk chhoro */ }
+      }
+    }
+  } catch (e) { /* stream beech mein toota — jo aaya woh bhej diya */ }
+  res.write('data: ' + JSON.stringify({ done: true, model }) + '\n\n');
+  res.end();
 });
 
 module.exports = router;
