@@ -25,6 +25,7 @@ const dashboardRoutes = require('./src/routes/dashboard');
 const platformRoutes = require('./src/routes/platform');
 const toolsRoutes = require('./src/routes/tools');
 const heyLoverRoutes = require('./src/routes/hey-lover');
+const shaheenRoutes = require('./src/routes/shaheen');
 const { attachUser, migratePlatform } = require('./src/platform');
 
 const PORT = Number(process.env.PORT || 3000);
@@ -66,7 +67,11 @@ app.get('/api/health', (req, res) => {
     configuredProvider: resolved.providerName,
     generativeProviderAvailable: Boolean(resolved.providerName),
     providerReason: resolved.unavailable ? resolved.reason : null,
-    availableProviders: require('./src/providers').availableProviders(),
+    availableProviders: require('./src/providers').availableProviders().filter((n) => ['rapidapi-runway','hf-zerogpu','free-moving-video'].includes(n)),
+    availableFreeProviders: require('./src/providers').availableProviders().filter((n) => ['rapidapi-runway','hf-zerogpu','free-moving-video'].includes(n)),
+    paidConfiguredProviders: require('./src/providers').availableProviders().filter((n) => ['omni','veo-ga','runway','kling','luma'].includes(n)),
+    quotaNote: 'Free quota mehdood hai, unlimited nahi: RapidAPI 5 generations/month, HF ZeroGPU rozana account quota. Quota khatam ho to job Failed hoga, tasveer animated success kabhi nahi. Paid sirf qeemat dikha kar owner approval se.',
+    referenceNote: 'Reference picture di ho to sirf tasveer istemal karne wala provider chalega; tasveer ignore karke video nahi banegi.',
     hybridSystem: 'free-first; paid sirf owner approval se',
     ffmpegAvailable,
     uptimeSeconds: Math.round(process.uptime()),
@@ -83,6 +88,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api', platformRoutes);
 app.use('/api/tools', toolsRoutes);
 app.use('/api', heyLoverRoutes);
+app.use('/api', shaheenRoutes);
 
 // SPA fallback: any non-API route serves the frontend index (if present).
 app.get('*', (req, res, next) => {
